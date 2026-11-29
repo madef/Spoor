@@ -87,7 +87,7 @@ class RideActivity : Activity() {
         intent.removeExtra(EXTRA_SIMULATE)
         val r = Routes(this).load(id) ?: return
         Routes(this).activeId = id
-        Navigator.start(r, MapData.load(this, id))
+        Navigator.start(r)
         Navigator.startSimulation()
         setLocked(false)
     }

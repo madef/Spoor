@@ -180,7 +180,9 @@ class NavPainter(
             return (cx + right / metersPerPx).toFloat() to (cy - fwd / metersPerPx).toFloat()
         }
         // Fond de carte, sous le tracé.
-        Navigator.map?.let { drawBase(c, it, lat0, lon0, ch, sh, cx, cy, metersPerPx, r) }
+        val hasMap = OfflineMaps.Tiles.available
+        OfflineMaps.Tiles.draw(c, lat0, lon0, Navigator.heading ?: 0.0, metersPerPx, cx, cy,
+            Math.hypot(r.width().toDouble(), r.height().toDouble()).toFloat())
 
         val along = Navigator.alongM
         val from = indexAt(route, along - 600)
@@ -209,7 +211,7 @@ class NavPainter(
         c.drawPath(ridden, stroke)
         c.drawPath(ahead, stroke)
         stroke.strokeWidth = dp(5f)
-        stroke.color = if (Navigator.map != null) MAP_RIDDEN else amberFaint
+        stroke.color = if (hasMap) MAP_RIDDEN else amberFaint
         c.drawPath(ridden, stroke)
         stroke.color = amber
         c.drawPath(ahead, stroke)
@@ -242,61 +244,9 @@ class NavPainter(
         c.drawText("100 M", r.left + dp(14f) + barPx, by + dp(3f), label)
         label.textAlign = Paint.Align.RIGHT
         c.drawText((if (Navigator.heading != null) "SENS DE MARCHE EN HAUT" else "NORD EN HAUT") +
-            (if (Navigator.map != null) " · © OSM" else " · PAS DE FOND DE CARTE"), r.right - dp(10f), by + dp(3f), label)
+            (if (hasMap) " · © OSM" else " · AUCUNE CARTE HORS LIGNE"), r.right - dp(10f), by + dp(3f), label)
         label.textAlign = Paint.Align.LEFT
         c.restore()
-    }
-
-    private val base = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-    private val dashTrack = DashPathEffect(floatArrayOf(dp(6f), dp(4f)), 0f)
-    private val dashPath = DashPathEffect(floatArrayOf(dp(2f), dp(3f)), 0f)
-    private val dashRail = DashPathEffect(floatArrayOf(dp(8f), dp(5f)), 0f)
-
-    /**
-     * Fond de carte en camaïeu d'orange sur noir : forêts et eau en aplats très sombres,
-     * routes de plus en plus claires et épaisses selon leur importance, chemins en tirets.
-     */
-    private fun drawBase(c: Canvas, ways: List<MapWay>, lat0: Double, lon0: Double, ch: Double, sh: Double,
-                         cx: Float, cy: Float, metersPerPx: Double, r: RectF) {
-        val radiusM = Math.hypot(r.width().toDouble(), r.height().toDouble()) * metersPerPx
-        val dLat = (radiusM / 111_320.0 * 1e6).toInt()
-        val kx = 111_320.0 * cos(Math.toRadians(lat0)) / 1e6 // mètres par microdegré de longitude
-        val ky = 111_320.0 / 1e6
-        val dLon = (radiusM / (kx * 1e6) * 1e6).toInt()
-        val la0 = (lat0 * 1e6).toInt(); val lo0 = (lon0 * 1e6).toInt()
-        val path = Path()
-        for (w in ways) {
-            if (w.maxLat < la0 - dLat || w.minLat > la0 + dLat || w.maxLon < lo0 - dLon || w.minLon > lo0 + dLon) continue
-            path.rewind()
-            for (i in w.lat.indices) {
-                val x = (w.lon[i] - lo0) * kx
-                val y = (w.lat[i] - la0) * ky
-                val px = (cx + (x * ch - y * sh) / metersPerPx).toFloat()
-                val py = (cy - (x * sh + y * ch) / metersPerPx).toFloat()
-                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-            }
-            base.pathEffect = null
-            if (w.area) {
-                path.close()
-                base.style = Paint.Style.FILL
-                base.color = if (w.kind == MapKind.WATER) MAP_WATER else MAP_FOREST
-                c.drawPath(path, base)
-                continue
-            }
-            base.style = Paint.Style.STROKE
-            when (w.kind) {
-                MapKind.MAJOR -> { base.color = amberDim; base.strokeWidth = dp(4f) }
-                MapKind.MEDIUM -> { base.color = MAP_MEDIUM; base.strokeWidth = dp(3f) }
-                MapKind.MINOR -> { base.color = MAP_MINOR; base.strokeWidth = dp(2f) }
-                MapKind.TRACK -> { base.color = MAP_MINOR; base.strokeWidth = dp(1.6f); base.pathEffect = dashTrack }
-                MapKind.PATH -> { base.color = MAP_MINOR; base.strokeWidth = dp(1.3f); base.pathEffect = dashPath }
-                MapKind.STREAM -> { base.color = MAP_STREAM; base.strokeWidth = dp(1.5f) }
-                MapKind.RAIL -> { base.color = MAP_MINOR; base.strokeWidth = dp(1.5f); base.pathEffect = dashRail }
-                else -> continue
-            }
-            c.drawPath(path, base)
-        }
-        base.pathEffect = null
     }
 
     private fun indexAt(route: Route, m: Double): Int {
@@ -377,12 +327,7 @@ class NavPainter(
     private fun km(m: Double) = String.format(Locale.FRANCE, "%.1f KM", m / 1000)
 
     companion object {
-        // Camaïeu du fond de carte (du plus sombre au plus clair), toujours sous le tracé orange vif.
-        val MAP_FOREST = android.graphics.Color.rgb(0x16, 0x0B, 0x03)
-        val MAP_WATER = android.graphics.Color.rgb(0x2A, 0x16, 0x05)
-        val MAP_STREAM = android.graphics.Color.rgb(0x4A, 0x27, 0x08)
-        val MAP_MINOR = android.graphics.Color.rgb(0x6B, 0x3A, 0x0B)
-        val MAP_MEDIUM = android.graphics.Color.rgb(0x85, 0x47, 0x0D)
+        /** Partie déjà roulée du tracé, quand un fond de carte est affiché. */
         val MAP_RIDDEN = android.graphics.Color.rgb(0x3A, 0x1F, 0x06)
     }
 }

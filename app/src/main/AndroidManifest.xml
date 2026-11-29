@@ -111,6 +111,12 @@
             android:parentActivityName=".RoutesActivity" />
 
         <activity
+            android:name=".MapsActivity"
+            android:exported="false"
+            android:label="Cartes hors ligne"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
             android:name=".BikesActivity"
             android:exported="false"
             android:label="Vélos et cycliste"

@@ -136,7 +136,7 @@ class SpoorService : Service(), SensorEventListener {
         }
         // Itinéraire choisi avant la sortie.
         Routes(this).activeId?.let { id ->
-            if (Navigator.route?.id != id) Routes(this).load(id)?.let { Navigator.start(it, MapData.load(this, id)) }
+            if (Navigator.route?.id != id) Routes(this).load(id)?.let { Navigator.start(it) }
         }
         Navigator.addAlertListener(onNavAlert)
         if (hasLocation()) gps.start() else Hub.log("Localisation non autorisée : pas de GPS")

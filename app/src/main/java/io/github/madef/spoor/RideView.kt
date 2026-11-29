@@ -60,6 +60,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
 
     init {
         setBackgroundColor(Color.BLACK)
+        OfflineMaps.Tiles.init(context)
     }
 
     override fun onDraw(canvas: Canvas) {

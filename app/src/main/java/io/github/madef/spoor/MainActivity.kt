@@ -37,6 +37,9 @@ class MainActivity : Activity() {
         root.add(listItem("Itinéraires", "Importer un GPX ou un itinéraire Strava, choisir celui à suivre") {
             startActivity(Intent(this, RoutesActivity::class.java))
         })
+        root.add(listItem("Cartes hors ligne", "Télécharger la carte d'une région ou d'un pays sur le téléphone") {
+            startActivity(Intent(this, MapsActivity::class.java))
+        })
         root.add(listItem("Capteurs", "Rechercher, ajouter et retirer des capteurs Bluetooth") {
             startActivity(Intent(this, SensorsActivity::class.java))
         })
