@@ -57,3 +57,9 @@ fun visibleFields(settings: Settings): List<Field> = settings.fields.filter {
         Visibility.HIDDEN -> false
     }
 }.map { it.field }
+
+object Fields {
+    fun needsWeather(settings: Settings) = settings.fields.any {
+        (it.field == Field.WIND || it.field == Field.TEMPERATURE) && it.visibility != Visibility.HIDDEN
+    }
+}

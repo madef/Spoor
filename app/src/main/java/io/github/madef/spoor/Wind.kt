@@ -24,6 +24,7 @@ object Wind {
     @Volatile var fetchedAt = 0L
     @Volatile var headingDeg: Double? = null    // cap du cycliste (GPS)
     @Volatile private var fetching = false
+    @Volatile var lastError: String? = null
 
     fun onLocation(loc: Location) {
         if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 1.5f) headingDeg = loc.bearing.toDouble()
@@ -46,11 +47,13 @@ object Wind {
                     gustKmh = current.optDouble("wind_gusts_10m").takeIf { !it.isNaN() }
                     temperatureC = current.optDouble("temperature_2m").takeIf { !it.isNaN() }
                     fetchedAt = SystemClock.elapsedRealtime()
+                    lastError = null
                     Hub.log("Vent : ${speedKmh?.toInt()} km/h venant de ${fromDeg?.toInt()}°")
                 } finally {
                     conn.disconnect()
                 }
             } catch (e: Exception) {
+                lastError = e.message
                 Hub.log("Vent indisponible : ${e.message}")
                 fetchedAt = SystemClock.elapsedRealtime() - 8 * 60_000 // nouvel essai dans 2 min
             } finally {

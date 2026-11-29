@@ -66,7 +66,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
 
         val pad = dp(14f)
         val kinds = settings.sensors.map { it.kind }.toSet()
-        val hasRadar = Kinds.RADAR in kinds || Hub.radarConnected
+        val hasRadar = Hub.radarConnected
         val radarW = if (hasRadar) dp(16f) else 0f
         val left = pad
         val right = width - pad - radarW - (if (hasRadar) dp(8f) else 0f)
@@ -232,6 +232,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         if (Kinds.POWER in kinds) item("PWR", Hub.power.fresh)
         if (Kinds.HEART in kinds) item("FC", Hub.heartRate.fresh)
         if (Kinds.RADAR in kinds) item("RADAR", Hub.radarConnected)
+        if (Fields.needsWeather(settings) && Wind.speedKmh == null && Wind.lastError != null) item("MÉTÉO", false)
     }
 
     /** Légende permanente des gestes, en bas de l'écran. */
