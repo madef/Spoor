@@ -68,6 +68,22 @@
             android:parentActivityName=".MainActivity" />
 
         <activity
+            android:name=".StravaActivity"
+            android:exported="true"
+            android:label="Strava"
+            android:launchMode="singleTask"
+            android:parentActivityName=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="localhost"
+                    android:scheme="spoor" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".BikesActivity"
             android:exported="false"
             android:label="Vélos et cycliste"

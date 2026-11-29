@@ -37,6 +37,9 @@ class MainActivity : Activity() {
         root.add(listItem("Capteurs", "Rechercher, ajouter et retirer des capteurs Bluetooth") {
             startActivity(Intent(this, SensorsActivity::class.java))
         })
+        root.add(listItem("Strava", "Connexion, import des vélos, envoi automatique des sorties") {
+            startActivity(Intent(this, StravaActivity::class.java))
+        })
         root.add(listItem("Vélos et cycliste", "Vélo choisi selon les capteurs, poids pour la puissance estimée") {
             startActivity(Intent(this, BikesActivity::class.java))
         })

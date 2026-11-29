@@ -24,6 +24,10 @@ class GpxRecorder(private val context: Context) {
     private var writer: FileWriter? = null
     var points = 0
         private set
+    var lastFile: File? = null
+        private set
+    var lastName: String? = null
+        private set
 
     fun start() {
         writer = FileWriter(file, false).apply {
@@ -79,6 +83,8 @@ class GpxRecorder(private val context: Context) {
         val resolver = context.contentResolver
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
         resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+        lastFile = file
+        lastName = name
         return "Téléchargements/Spoor/$name"
     }
 }

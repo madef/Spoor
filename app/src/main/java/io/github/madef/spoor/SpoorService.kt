@@ -135,6 +135,24 @@ class SpoorService : Service(), SensorEventListener {
         if (hasLocation()) gps.start() else Hub.log("Localisation non autorisée : pas de GPS")
     }
 
+    /** Envoi automatique à Strava, en arrière-plan, si le connecteur est actif. */
+    private fun uploadToStrava() {
+        val strava = Strava(this)
+        val file = recorder.lastFile ?: return
+        if (!strava.connected || !strava.autoUpload || recorder.points < 30) return
+        // Copie : en-cours.gpx sera écrasé par la sortie suivante.
+        val copy = java.io.File(cacheDir, recorder.lastName ?: "sortie.gpx")
+        file.copyTo(copy, overwrite = true)
+        val bike = Bikes.active(settings)?.name
+        val name = "Sortie Spoor" + if (bike != null) " · $bike" else ""
+        Thread {
+            val result = runCatching { strava.uploadGpx(copy, name) }
+            val msg = result.fold({ "Sortie envoyée à Strava (traitement en cours chez Strava)" }, { "Envoi Strava impossible : ${it.message}" })
+            Hub.lastRide = (Hub.lastRide ?: "") + "\n" + msg
+            Hub.log(msg)
+        }.start()
+    }
+
     private fun hasLocation() =
         checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
@@ -165,6 +183,7 @@ class SpoorService : Service(), SensorEventListener {
                 "Sortie terminée, enregistrement impossible : ${e.message}"
             }
             if (batterySummary != null) Hub.lastRide = Hub.lastRide + "\n" + batterySummary
+            uploadToStrava()
             Hub.log(Hub.lastRide ?: "")
         }
         cpuLock?.let { if (it.isHeld) it.release() }
