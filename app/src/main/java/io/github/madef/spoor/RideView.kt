@@ -116,8 +116,13 @@ class RideView(context: Context, private val settings: Settings) : View(context)
     }
 
     private fun tileFor(f: Field): Tile = when (f) {
-        Field.POWER -> Tile("PUISSANCE 3 S", fmt(if (Hub.power.fresh) Hub.power.rolling(3000) else null, 0), "W",
-            Hub.power.average()?.let { "moy ${fmt(it, 0)}" })
+        Field.POWER -> if (Hub.power.activeWithin(60_000) || !Hub.powerEst.activeWithin(60_000)) {
+            Tile("PUISSANCE 3 S", fmt(if (Hub.power.fresh) Hub.power.rolling(3000) else null, 0), "W",
+                Hub.power.average()?.let { "moy ${fmt(it, 0)}" })
+        } else {
+            Tile("PUISSANCE EST.", fmt(if (Hub.powerEst.fresh) Hub.powerEst.rolling(3000) else null, 0), "W",
+                Hub.powerEst.average()?.let { "moy ${fmt(it, 0)}" })
+        }
         Field.SPEED -> Tile("VITESSE", fmt(Hub.currentSpeed(), 1), "km/h", Hub.averageSpeed()?.let { "moy ${fmt(it, 1)}" })
         Field.CADENCE -> Tile("CADENCE", fmt(if (Hub.cadence.fresh) Hub.cadence.value else null, 0), "tr/min",
             Hub.cadence.average()?.let { "moy ${fmt(it, 0)}" })
@@ -229,6 +234,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
             else -> "GPS ${Hub.satsUsed}/${Hub.satsVisible}…"
         }
         item(gps, Hub.gpsFresh)
+        Hub.activeBikeName?.let { item(it.uppercase(), true) }
         if (Hub.paused) item("PAUSE", true)
         if (Kinds.POWER in kinds) item("PWR", Hub.power.fresh)
         if (Kinds.HEART in kinds) item("FC", Hub.heartRate.fresh)

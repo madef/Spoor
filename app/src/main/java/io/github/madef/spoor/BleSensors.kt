@@ -140,7 +140,7 @@ class BleSensors(private val context: Context, private val settings: Settings) {
         private val subscribed = mutableListOf<String>()
         private val powerCrank = CrankCounter()
         private val cscCrank = CrankCounter()
-        private val cscWheel = WheelCounter { settings.wheelMm }
+        private val cscWheel = WheelCounter { Bikes.active(settings)?.wheelMm ?: settings.wheelMm }
 
         private fun setStatus(text: String) {
             Hub.deviceStatus[sensor.address] = text
@@ -286,6 +286,7 @@ class BleSensors(private val context: Context, private val settings: Settings) {
         }
 
         private fun handle(uuid: UUID, v: ByteArray) {
+            Hub.sensorSeenAt[sensor.address] = SystemClock.elapsedRealtime()
             try {
                 when (uuid) {
                     Uuids.HEART_MEASUREMENT -> parseHeart(v)

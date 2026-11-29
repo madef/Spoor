@@ -68,6 +68,21 @@ object Hub {
     val power = Metric()
     val cadence = Metric()
     val heartRate = Metric()
+    /** Puissance estimée (sans capteur de puissance). */
+    val powerEst = Metric()
+
+    /** Capteur adresse -> dernier moment où il a envoyé une mesure. */
+    val sensorSeenAt = ConcurrentHashMap<String, Long>()
+    fun activeSensors(): Set<String> {
+        val now = SystemClock.elapsedRealtime()
+        return sensorSeenAt.filterValues { now - it < 60_000 }.keys
+    }
+
+    @Volatile var activeBikeName: String? = null
+
+    /** Altitude barométrique (m), si le téléphone a un baromètre. */
+    @Volatile var baroAltitude: Double? = null
+
     /** Vitesse du capteur de roue (prioritaire) et vitesse GPS. */
     val speed = Metric()
     val gpsSpeed = Metric()
@@ -150,7 +165,7 @@ object Hub {
     fun logText(max: Int = 40): String = synchronized(logLines) { logLines.take(max).joinToString("\n") }
 
     fun resetSession() {
-        power.reset(); cadence.reset(); heartRate.reset(); speed.reset(); gpsSpeed.reset()
+        power.reset(); cadence.reset(); heartRate.reset(); speed.reset(); gpsSpeed.reset(); powerEst.reset()
         radarSummary = null
         radarVehicles = 0
         radarDistances = emptyList()

@@ -100,4 +100,18 @@ class Settings(context: Context) {
     var autoPause: Boolean
         get() = prefs.getBoolean("autoPause", true)
         set(v) = prefs.edit().putBoolean("autoPause", v).apply()
+
+    var bikes: List<Bike>
+        get() = try {
+            val arr = org.json.JSONArray(prefs.getString("bikes", "[]"))
+            (0 until arr.length()).map { Bike.fromJson(arr.getJSONObject(it)) }
+        } catch (e: Exception) {
+            emptyList()
+        }
+        set(v) = prefs.edit().putString("bikes", org.json.JSONArray(v.map { it.toJson() }).toString()).apply()
+
+    /** Poids du cycliste équipé (kg), pour la puissance estimée. */
+    var riderKg: Long
+        get() = prefs.getLong("riderKg", 75)
+        set(v) = prefs.edit().putLong("riderKg", v).apply()
 }

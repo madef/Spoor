@@ -68,6 +68,12 @@
             android:parentActivityName=".MainActivity" />
 
         <activity
+            android:name=".BikesActivity"
+            android:exported="false"
+            android:label="Vélos et cycliste"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
             android:name=".FieldsActivity"
             android:exported="false"
             android:label="Champs de l’écran"

@@ -70,7 +70,8 @@ class GpsTracker(context: Context, private val onFix: (Location) -> Unit = {}) :
             }
             last = loc
             // Dénivelé compté seulement en roulant : à l'arrêt, l'altitude GPS dérive.
-            if (loc.hasAltitude() && kmh >= 3.0) updateElevation(loc.altitude)
+            val alt = Hub.baroAltitude ?: if (loc.hasAltitude()) loc.altitude else null
+            if (alt != null && kmh >= 3.0) updateElevation(alt)
             onFix(loc)
         }
         Hub.notifyData()

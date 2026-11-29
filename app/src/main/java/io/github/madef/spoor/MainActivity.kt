@@ -37,6 +37,9 @@ class MainActivity : Activity() {
         root.add(listItem("Capteurs", "Rechercher, ajouter et retirer des capteurs Bluetooth") {
             startActivity(Intent(this, SensorsActivity::class.java))
         })
+        root.add(listItem("Vélos et cycliste", "Vélo choisi selon les capteurs, poids pour la puissance estimée") {
+            startActivity(Intent(this, BikesActivity::class.java))
+        })
         root.add(listItem("Champs de l'écran", "Ordre et visibilité des données affichées") {
             startActivity(Intent(this, FieldsActivity::class.java))
         })

@@ -2,7 +2,7 @@ package io.github.madef.spoor
 
 /** Champs affichables sur l'écran de sortie. */
 enum class Field(val label: String, val source: String) {
-    POWER("Puissance 3 s (et moyenne)", "capteur de puissance"),
+    POWER("Puissance 3 s (et moyenne)", "capteur de puissance, sinon estimée"),
     SPEED("Vitesse (et moyenne)", "GPS ou capteur de vitesse"),
     CADENCE("Cadence (et moyenne)", "capteur de puissance ou de cadence"),
     HEART("Cardio (et moyenne)", "ceinture cardio"),
@@ -15,7 +15,7 @@ enum class Field(val label: String, val source: String) {
 
     /** Vrai si la source du champ a émis récemment (60 s). */
     fun active(): Boolean = when (this) {
-        POWER -> Hub.power.activeWithin(60_000)
+        POWER -> Hub.power.activeWithin(60_000) || Hub.powerEst.activeWithin(60_000)
         SPEED -> Hub.speed.activeWithin(60_000) || Hub.gpsSpeed.activeWithin(60_000)
         CADENCE -> Hub.cadence.activeWithin(60_000) || Hub.power.activeWithin(60_000)
         HEART -> Hub.heartRate.activeWithin(60_000)
