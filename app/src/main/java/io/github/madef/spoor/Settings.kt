@@ -1,0 +1,67 @@
+package io.github.madef.spoor
+
+import android.content.Context
+
+/** Un capteur enregistré par l'utilisateur. */
+data class SavedSensor(val address: String, val name: String, val kind: String)
+
+/** Types de capteurs connus (pour l'affichage ; la connexion lit tous les services reconnus). */
+object Kinds {
+    const val POWER = "Puissance"
+    const val HEART = "Cardio"
+    const val CSC = "Vitesse / cadence"
+    const val RADAR = "Radar Varia"
+    const val UNKNOWN = "Inconnu"
+}
+
+/** Réglages et capteurs, stockés dans les SharedPreferences. */
+class Settings(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("spoor", Context.MODE_PRIVATE)
+
+    var sensors: List<SavedSensor>
+        get() = prefs.getStringSet("sensors", emptySet())!!.mapNotNull { line ->
+            val parts = line.split("|", limit = 3)
+            if (parts.size == 3) SavedSensor(parts[0], parts[2], parts[1]) else null
+        }.sortedBy { it.name }
+        set(value) {
+            prefs.edit().putStringSet("sensors", value.map { "${it.address}|${it.kind}|${it.name}" }.toSet()).apply()
+        }
+
+    fun addSensor(s: SavedSensor) {
+        sensors = sensors.filter { it.address != s.address } + s
+    }
+
+    fun removeSensor(address: String) {
+        sensors = sensors.filter { it.address != address }
+    }
+
+    /** Durée main posée qui déclenche l'action « main posée ». */
+    var holdMs: Long
+        get() = prefs.getLong("holdMs", 1200)
+        set(v) = prefs.edit().putLong("holdMs", v).apply()
+
+    /** Délai d'attente d'un second passage après le premier. */
+    var doubleWindowMs: Long
+        get() = prefs.getLong("doubleWindowMs", 700)
+        set(v) = prefs.edit().putLong("doubleWindowMs", v).apply()
+
+    /** Durée maximale d'un passage simple (au-delà, ce n'est plus un passage). */
+    var maxPassMs: Long
+        get() = prefs.getLong("maxPassMs", 800)
+        set(v) = prefs.edit().putLong("maxPassMs", v).apply()
+
+    /** Rallumer l'écran sur un geste quand il est éteint. */
+    var wakeOnGesture: Boolean
+        get() = prefs.getBoolean("wakeOnGesture", true)
+        set(v) = prefs.edit().putBoolean("wakeOnGesture", v).apply()
+
+    /** Garder l'écran allumé sur l'écran de test. */
+    var keepScreenOn: Boolean
+        get() = prefs.getBoolean("keepScreenOn", true)
+        set(v) = prefs.edit().putBoolean("keepScreenOn", v).apply()
+
+    /** Circonférence de roue pour un capteur de vitesse, en mm. */
+    var wheelMm: Int
+        get() = prefs.getInt("wheelMm", 2150)
+        set(v) = prefs.edit().putInt("wheelMm", v).apply()
+}

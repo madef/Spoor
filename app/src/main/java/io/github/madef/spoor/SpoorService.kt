@@ -1,0 +1,228 @@
+package io.github.madef.spoor
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.VibratorManager
+
+/**
+ * Service au premier plan : garde les capteurs BLE connectés et écoute le capteur de
+ * proximité, y compris écran éteint, pour pouvoir rallumer l'écran sur un geste.
+ */
+class SpoorService : Service(), SensorEventListener {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var settings: Settings
+    private lateinit var ble: BleSensors
+    private lateinit var gestures: ProximityGestures
+    private var sensorManager: SensorManager? = null
+    private var proximity: Sensor? = null
+    private var cpuLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        settings = Settings(this)
+        createChannels()
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } else {
+                startForeground(NOTIF_ID, buildNotification())
+            }
+        } catch (e: Exception) {
+            Hub.log("Impossible de démarrer le service : ${e.message}")
+            stopSelf()
+            return
+        }
+        Hub.serviceRunning = true
+        Hub.resetSession()
+        Hub.log("Service démarré")
+
+        // Garde le processeur éveillé pour que le capteur de proximité reste lu écran éteint.
+        // Coûteux en batterie : acceptable pour une version de test.
+        val pm = getSystemService(PowerManager::class.java)
+        cpuLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "spoor:capteurs").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+
+        gestures = ProximityGestures(handler, settings) { g, detail -> onGesture(g, detail) }
+        sensorManager = getSystemService(SensorManager::class.java)
+        val sm = sensorManager
+        proximity = sm?.getDefaultSensor(Sensor.TYPE_PROXIMITY, true)
+            ?: sm?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+        val p = proximity
+        if (sm != null && p != null) {
+            sm.registerListener(this, p, SensorManager.SENSOR_DELAY_FASTEST)
+            Hub.log("Proximité : ${p.name} (${if (p.isWakeUpSensor) "réveil" else "sans réveil"}, portée ${p.maximumRange})")
+        } else {
+            Hub.log("Aucun capteur de proximité trouvé")
+        }
+
+        ble = BleSensors(this, settings)
+        ble.sync()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_RELOAD -> if (::ble.isInitialized) ble.sync()
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        Hub.serviceRunning = false
+        sensorManager?.unregisterListener(this)
+        if (::gestures.isInitialized) gestures.cancel()
+        if (::ble.isInitialized) ble.closeAll()
+        cpuLock?.let { if (it.isHeld) it.release() }
+        Hub.log("Service arrêté")
+        super.onDestroy()
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val p = proximity ?: return
+        val value = event.values[0]
+        val isNear = value < p.maximumRange
+        val duration = gestures.onSample(isNear) ?: run {
+            if (isNear) Hub.log("proche ($value)")
+            return
+        }
+        Hub.log("loin ($value) après $duration ms")
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private fun onGesture(g: Gesture, detail: String) {
+        vibrate(g)
+        val pm = getSystemService(PowerManager::class.java)
+        val screenOn = pm.isInteractive
+        Hub.log("GESTE : ${g.label} ($detail)${if (screenOn) "" else ", écran éteint"}")
+        if (!screenOn && settings.wakeOnGesture) {
+            wakeScreen()
+        } else {
+            Hub.gesture(g)
+        }
+    }
+
+    /** Rallume l'écran et affiche l'écran de test par-dessus le verrouillage. */
+    @SuppressLint("WakelockTimeout")
+    private fun wakeScreen() {
+        Hub.wokeAt = android.os.SystemClock.elapsedRealtime()
+        val pm = getSystemService(PowerManager::class.java)
+        @Suppress("DEPRECATION")
+        val screenLock = pm.newWakeLock(
+            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+            "spoor:reveil",
+        )
+        screenLock.acquire(3000)
+
+        val intent = Intent(this, RideTestActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(RideTestActivity.EXTRA_WOKEN, true)
+        val pi = PendingIntent.getActivity(this, 1, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val nm = getSystemService(NotificationManager::class.java)
+        val canFullScreen = Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()
+        val wake = Notification.Builder(this, CHANNEL_WAKE)
+            .setSmallIcon(R.drawable.ic_spoor)
+            .setContentTitle("Spoor")
+            .setContentText("Réveil par le capteur de proximité")
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setFullScreenIntent(pi, true)
+            .setAutoCancel(true)
+            .setTimeoutAfter(5000)
+            .build()
+        nm.notify(WAKE_NOTIF_ID, wake)
+        if (!canFullScreen) Hub.log("Notifications plein écran non autorisées : l'écran s'allume peut-être sans afficher Spoor")
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+            // Android bloque souvent ce lancement depuis l'arrière-plan : la notification prend le relais.
+        }
+    }
+
+    private fun vibrate(g: Gesture) {
+        val vm = getSystemService(VibratorManager::class.java) ?: return
+        val effect = when (g) {
+            Gesture.SINGLE -> VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE)
+            Gesture.DOUBLE -> VibrationEffect.createWaveform(longArrayOf(0, 40, 80, 40), -1)
+            Gesture.HOLD -> VibrationEffect.createOneShot(250, VibrationEffect.DEFAULT_AMPLITUDE)
+        }
+        vm.defaultVibrator.vibrate(effect)
+    }
+
+    private fun createChannels() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_RUN, "Session en cours", NotificationManager.IMPORTANCE_LOW)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_WAKE, "Réveil de l'écran", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null)
+                enableVibration(false)
+            }
+        )
+    }
+
+    private fun buildNotification(): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, RideTestActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stop = PendingIntent.getService(
+            this, 2, Intent(this, SpoorService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(this, CHANNEL_RUN)
+            .setSmallIcon(R.drawable.ic_spoor)
+            .setContentTitle("Spoor actif")
+            .setContentText("Capteurs et capteur de proximité écoutés")
+            .setOngoing(true)
+            .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "Arrêter", stop).build())
+            .build()
+    }
+
+    companion object {
+        const val ACTION_STOP = "io.github.madef.spoor.STOP"
+        const val ACTION_RELOAD = "io.github.madef.spoor.RELOAD"
+        private const val CHANNEL_RUN = "run"
+        private const val CHANNEL_WAKE = "wake"
+        private const val NOTIF_ID = 1
+        private const val WAKE_NOTIF_ID = 2
+
+        fun start(context: Context) {
+            context.startForegroundService(Intent(context, SpoorService::class.java))
+        }
+
+        fun reload(context: Context) {
+            if (Hub.serviceRunning) {
+                context.startService(Intent(context, SpoorService::class.java).setAction(ACTION_RELOAD))
+            }
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, SpoorService::class.java))
+        }
+    }
+}

@@ -1,0 +1,326 @@
+package io.github.madef.spoor
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import java.util.UUID
+
+/** UUID des services et caractéristiques reconnus. */
+object Uuids {
+    private fun std(short: Int): UUID =
+        UUID.fromString(String.format("%08x-0000-1000-8000-00805f9b34fb", short))
+
+    val HEART_SERVICE: UUID = std(0x180D)
+    val HEART_MEASUREMENT: UUID = std(0x2A37)
+    val POWER_SERVICE: UUID = std(0x1818)
+    val POWER_MEASUREMENT: UUID = std(0x2A63)
+    val CSC_SERVICE: UUID = std(0x1816)
+    val CSC_MEASUREMENT: UUID = std(0x2A5B)
+    val CCCD: UUID = std(0x2902)
+
+    // Service radar Garmin Varia (propriétaire, rétro-ingénié par des projets libres).
+    val RADAR_SERVICE: UUID = UUID.fromString("6a4e3200-667b-11e3-949a-0800200c9a66")
+    val RADAR_MEASUREMENT: UUID = UUID.fromString("6a4e3203-667b-11e3-949a-0800200c9a66")
+
+    fun kindOf(services: Collection<UUID>): String = when {
+        POWER_SERVICE in services -> Kinds.POWER
+        HEART_SERVICE in services -> Kinds.HEART
+        RADAR_SERVICE in services -> Kinds.RADAR
+        CSC_SERVICE in services -> Kinds.CSC
+        else -> Kinds.UNKNOWN
+    }
+}
+
+private fun u8(b: ByteArray, i: Int) = b[i].toInt() and 0xFF
+private fun u16(b: ByteArray, i: Int) = u8(b, i) or (u8(b, i + 1) shl 8)
+private fun s16(b: ByteArray, i: Int) = u16(b, i).toShort().toInt()
+private fun u32(b: ByteArray, i: Int) = u16(b, i).toLong() or (u16(b, i + 2).toLong() shl 16)
+
+/** Calcule une cadence (tr/min) à partir des compteurs de tours de pédalier. */
+private class CrankCounter {
+    private var lastRevs = -1
+    private var lastTime = -1
+    private var lastChange = 0L
+
+    fun update(revs: Int, time1024: Int): Double? {
+        val now = SystemClock.elapsedRealtime()
+        if (lastRevs < 0) {
+            lastRevs = revs; lastTime = time1024; lastChange = now
+            return null
+        }
+        val dRevs = (revs - lastRevs) and 0xFFFF
+        val dt = (time1024 - lastTime) and 0xFFFF
+        if (dRevs == 0 || dt == 0) {
+            // Plus de tour depuis 3 s : on considère qu'on ne pédale plus.
+            return if (now - lastChange > 3000) 0.0 else null
+        }
+        lastRevs = revs; lastTime = time1024; lastChange = now
+        val rpm = dRevs * 60.0 * 1024.0 / dt
+        return if (rpm in 0.0..250.0) rpm else null
+    }
+}
+
+/** Calcule une vitesse (km/h) à partir des compteurs de tours de roue. */
+private class WheelCounter(private val wheelMm: () -> Int) {
+    private var lastRevs = -1L
+    private var lastTime = -1
+    private var lastChange = 0L
+
+    fun update(revs: Long, time1024: Int): Double? {
+        val now = SystemClock.elapsedRealtime()
+        if (lastRevs < 0) {
+            lastRevs = revs; lastTime = time1024; lastChange = now
+            return null
+        }
+        val dRevs = revs - lastRevs
+        val dt = (time1024 - lastTime) and 0xFFFF
+        if (dRevs <= 0 || dt == 0) {
+            return if (now - lastChange > 3000) 0.0 else null
+        }
+        lastRevs = revs; lastTime = time1024; lastChange = now
+        val metersPerSecond = dRevs * wheelMm() / 1000.0 / (dt / 1024.0)
+        val kmh = metersPerSecond * 3.6
+        return if (kmh in 0.0..120.0) kmh else null
+    }
+}
+
+/**
+ * Connexion aux capteurs enregistrés. Une connexion GATT par capteur, reconnexion
+ * automatique, abonnement à toutes les mesures reconnues trouvées sur le capteur.
+ */
+@SuppressLint("MissingPermission")
+class BleSensors(private val context: Context, private val settings: Settings) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+    private val connections = HashMap<String, Connection>()
+
+    /** Connecte les capteurs enregistrés, déconnecte ceux qui ont été retirés. */
+    fun sync() {
+        val wanted = settings.sensors.associateBy { it.address }
+        (connections.keys - wanted.keys).forEach { address ->
+            connections.remove(address)?.close()
+            Hub.deviceStatus.remove(address)
+        }
+        wanted.values.forEach { sensor ->
+            if (!connections.containsKey(sensor.address)) {
+                val c = Connection(sensor)
+                connections[sensor.address] = c
+                c.connect()
+            }
+        }
+        Hub.notifyData()
+    }
+
+    fun closeAll() {
+        connections.values.forEach { it.close() }
+        connections.clear()
+        Hub.deviceStatus.clear()
+        Hub.notifyData()
+    }
+
+    private inner class Connection(val sensor: SavedSensor) : BluetoothGattCallback() {
+        private var gatt: BluetoothGatt? = null
+        private var closed = false
+        private val pending = ArrayDeque<BluetoothGattDescriptor>()
+        private val subscribed = mutableListOf<String>()
+        private val powerCrank = CrankCounter()
+        private val cscCrank = CrankCounter()
+        private val cscWheel = WheelCounter { settings.wheelMm }
+
+        private fun setStatus(text: String) {
+            Hub.deviceStatus[sensor.address] = text
+            Hub.notifyData()
+        }
+
+        fun connect() {
+            if (closed) return
+            val a = adapter
+            if (a == null || !a.isEnabled) {
+                setStatus("Bluetooth désactivé, nouvel essai dans 5 s")
+                handler.postDelayed({ connect() }, 5000)
+                return
+            }
+            setStatus("connexion…")
+            try {
+                val device = a.getRemoteDevice(sensor.address)
+                gatt = device.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE)
+            } catch (e: Exception) {
+                setStatus("erreur : ${e.message}")
+                handler.postDelayed({ connect() }, 5000)
+            }
+        }
+
+        fun close() {
+            closed = true
+            handler.removeCallbacksAndMessages(null)
+            try {
+                gatt?.disconnect()
+                gatt?.close()
+            } catch (_: Exception) {
+            }
+            gatt = null
+        }
+
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                setStatus("connecté, lecture des services…")
+                Hub.log("${sensor.name} : connecté")
+                handler.post { g.discoverServices() }
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                g.close()
+                if (gatt === g) gatt = null
+                pending.clear()
+                subscribed.clear()
+                if (!closed) {
+                    setStatus("déconnecté (code $status), reconnexion dans 5 s")
+                    Hub.log("${sensor.name} : déconnecté (code $status)")
+                    handler.postDelayed({ connect() }, 5000)
+                }
+            }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            val targets = listOf(
+                Uuids.HEART_SERVICE to Uuids.HEART_MEASUREMENT,
+                Uuids.POWER_SERVICE to Uuids.POWER_MEASUREMENT,
+                Uuids.CSC_SERVICE to Uuids.CSC_MEASUREMENT,
+                Uuids.RADAR_SERVICE to Uuids.RADAR_MEASUREMENT,
+            )
+            pending.clear()
+            subscribed.clear()
+            for ((serviceId, charId) in targets) {
+                val c = g.getService(serviceId)?.getCharacteristic(charId) ?: continue
+                g.setCharacteristicNotification(c, true)
+                val d = c.getDescriptor(Uuids.CCCD) ?: continue
+                pending.add(d)
+                subscribed.add(labelFor(charId))
+            }
+            if (pending.isEmpty()) {
+                val found = g.services.joinToString { it.uuid.toString().substring(0, 8) }
+                setStatus("connecté, aucun service reconnu ($found)")
+                Hub.log("${sensor.name} : aucun service reconnu. Services : $found")
+                return
+            }
+            writeNext(g)
+        }
+
+        private fun writeNext(g: BluetoothGatt) {
+            val d = pending.removeFirstOrNull()
+            if (d == null) {
+                setStatus("reçoit : ${subscribed.joinToString()}")
+                return
+            }
+            val value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            if (Build.VERSION.SDK_INT >= 33) {
+                g.writeDescriptor(d, value)
+            } else {
+                @Suppress("DEPRECATION")
+                d.value = value
+                @Suppress("DEPRECATION")
+                g.writeDescriptor(d)
+            }
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                Hub.log("${sensor.name} : abonnement refusé (code $status)")
+            }
+            writeNext(g)
+        }
+
+        // Android 13 et plus.
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
+            handle(c.uuid, value)
+        }
+
+        // Android 12.
+        @Deprecated("Remplacée par la version avec value à partir d'Android 13")
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
+            if (Build.VERSION.SDK_INT < 33) {
+                @Suppress("DEPRECATION")
+                handle(c.uuid, c.value ?: return)
+            }
+        }
+
+        private fun handle(uuid: UUID, v: ByteArray) {
+            try {
+                when (uuid) {
+                    Uuids.HEART_MEASUREMENT -> parseHeart(v)
+                    Uuids.POWER_MEASUREMENT -> parsePower(v)
+                    Uuids.CSC_MEASUREMENT -> parseCsc(v)
+                    Uuids.RADAR_MEASUREMENT -> parseRadar(v)
+                }
+                Hub.notifyData()
+            } catch (e: IndexOutOfBoundsException) {
+                Hub.log("${sensor.name} : trame trop courte ${hex(v)}")
+            }
+        }
+
+        private fun parseHeart(v: ByteArray) {
+            val flags = u8(v, 0)
+            val bpm = if (flags and 0x01 != 0) u16(v, 1) else u8(v, 1)
+            if (bpm > 0) Hub.heartRate.update(bpm.toDouble())
+        }
+
+        private fun parsePower(v: ByteArray) {
+            val flags = u16(v, 0)
+            Hub.power.update(s16(v, 2).toDouble())
+            var off = 4
+            if (flags and 0x01 != 0) off += 1 // équilibre gauche/droite
+            if (flags and 0x04 != 0) off += 2 // couple cumulé
+            if (flags and 0x10 != 0) off += 6 // tours de roue
+            if (flags and 0x20 != 0 && v.size >= off + 4) {
+                powerCrank.update(u16(v, off), u16(v, off + 2))?.let { Hub.cadence.update(it) }
+            }
+        }
+
+        private fun parseCsc(v: ByteArray) {
+            val flags = u8(v, 0)
+            var off = 1
+            if (flags and 0x01 != 0) {
+                cscWheel.update(u32(v, off), u16(v, off + 4))?.let { Hub.speed.update(it) }
+                off += 6
+            }
+            if (flags and 0x02 != 0) {
+                cscCrank.update(u16(v, off), u16(v, off + 2))?.let { Hub.cadence.update(it) }
+            }
+        }
+
+        /**
+         * Décodage supposé du radar Varia : 1 octet d'en-tête puis 3 octets par véhicule
+         * (identifiant, distance en m, vitesse). À vérifier sur le vrai capteur.
+         */
+        private fun parseRadar(v: ByteArray) {
+            val count = (v.size - 1) / 3
+            val distances = (0 until count).map { u8(v, 2 + it * 3) }
+            Hub.radarSummary = if (count == 0) {
+                "aucun véhicule  [${hex(v)}]"
+            } else {
+                "$count véhicule(s), plus proche ≈ ${distances.minOrNull()} m  [${hex(v)}]"
+            }
+            Hub.radarAt = SystemClock.elapsedRealtime()
+        }
+
+        private fun labelFor(charId: UUID) = when (charId) {
+            Uuids.HEART_MEASUREMENT -> "cardio"
+            Uuids.POWER_MEASUREMENT -> "puissance"
+            Uuids.CSC_MEASUREMENT -> "vitesse/cadence"
+            Uuids.RADAR_MEASUREMENT -> "radar"
+            else -> charId.toString()
+        }
+    }
+
+    companion object {
+        fun hex(v: ByteArray) = v.joinToString(" ") { String.format("%02X", it) }
+    }
+}
