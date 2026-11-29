@@ -219,6 +219,7 @@ class RouteActivity : Activity() {
 class RoutePreview(context: android.content.Context) : View(context) {
     var route: Route? = null
         set(v) { field = v; invalidate() }
+    private val amber = Color.rgb(0xFF, 0x8A, 0x1F)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = amber; style = Paint.Style.STROKE; strokeWidth = 3 * resources.displayMetrics.density
         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND

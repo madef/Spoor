@@ -51,7 +51,7 @@ object OfflineMaps {
     fun installed(context: Context): List<MapEntry> {
         finishDownloads(context)
         return dir(context).listFiles { f -> f.name.endsWith(".map") }.orEmpty().sortedBy { it.name }.map {
-            MapEntry(it, it.name.removeSuffix(".map").replace('_', ' / ').replace('-', ' '), it.length() / 1_048_576)
+            MapEntry(it, it.name.removeSuffix(".map").replace("_", " / ").replace('-', ' '), it.length() / 1_048_576)
         }
     }
 
