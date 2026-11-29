@@ -25,6 +25,8 @@ object Navigator {
 
     @Volatile var route: Route? = null
         private set
+    /** Fond de carte du tracé, s'il a été téléchargé. */
+    @Volatile var map: List<MapWay>? = null
 
     // État courant, lu par l'écran de sortie.
     @Volatile var hasFix = false
@@ -61,9 +63,10 @@ object Navigator {
 
     val active: Boolean get() = route != null
 
-    fun start(r: Route) {
+    fun start(r: Route, mapWays: List<MapWay>? = null) {
         stopSimulation()
         route = r
+        map = mapWays
         reset()
         Hub.log("Navigation : ${r.name}, ${"%.1f".format(r.lengthM / 1000)} km, ${r.turns.size - 1} virages")
         Hub.notifyData()
@@ -72,6 +75,7 @@ object Navigator {
     fun stop() {
         stopSimulation()
         route = null
+        map = null
         reset()
         Hub.notifyData()
     }

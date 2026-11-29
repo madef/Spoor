@@ -281,6 +281,7 @@ class Routes(context: Context) {
         val p = GpxReader.parse(gpx)
         val route = Route(id, p.name ?: fallbackName, source, p.lat, p.lon, p.ele)
         File(dir, "$id.gpx").writeText(gpx)
+        File(dir, "carte-$id.bin").delete() // tracé remplacé : fond de carte à retélécharger
         val e = Entry(id, route.name, source, route.lengthM, route.gainM, route.turns.size - 1, false)
         save(list().filter { it.id != id } + e)
         return e
@@ -312,7 +313,10 @@ class Routes(context: Context) {
         val remaining = list().filter { it.id != id }
         save(remaining)
         val fileId = id.removeSuffix("-inv")
-        if (remaining.none { it.id.removeSuffix("-inv") == fileId }) File(dir, "$fileId.gpx").delete()
+        if (remaining.none { it.id.removeSuffix("-inv") == fileId }) {
+            File(dir, "$fileId.gpx").delete()
+            File(dir, "carte-$fileId.bin").delete()
+        }
         if (activeId == null) prefs.edit().remove("active").apply()
     }
 }

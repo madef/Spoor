@@ -130,6 +130,44 @@ class RoutesActivity : Activity() {
 class RouteActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
+    private lateinit var mapStatus: TextView
+    private lateinit var mapButton: android.widget.Button
+    private lateinit var preview: RoutePreview
+    private var loaded: Route? = null
+    private var downloading = false
+
+    private fun renderMap(id: String) {
+        if (downloading) return
+        if (MapData.exists(this, id)) {
+            mapStatus.text = "Fond de carte hors ligne : téléchargé (${MapData.sizeKb(this, id)} Ko, couloir de 300 m, © OpenStreetMap)"
+            mapButton.text = "Retélécharger le fond de carte"
+        } else {
+            mapStatus.text = "Fond de carte : pas encore téléchargé (réseau nécessaire une fois, avant la sortie)"
+            mapButton.text = "Télécharger le fond de carte"
+        }
+    }
+
+    private fun downloadMap(id: String) {
+        val route = loaded ?: return
+        if (downloading) return
+        downloading = true
+        mapButton.isEnabled = false
+        mapStatus.text = "Téléchargement du fond de carte OpenStreetMap… (jusqu'à une ou deux minutes)"
+        thread(name = "fond-de-carte") {
+            val result = runCatching { MapData.download(this, route) }
+            main.post {
+                downloading = false
+                if (isDestroyed) return@post
+                mapButton.isEnabled = true
+                renderMap(id)
+                result.onSuccess {
+                    preview.map = MapData.load(this, id)
+                    if (Navigator.route?.id == id) Navigator.map = preview.map
+                }
+                result.onFailure { mapStatus.text = "Fond de carte impossible à télécharger : ${it.message}" }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,13 +177,15 @@ class RouteActivity : Activity() {
         title = entry.name
         val root = column()
         root.add(text(entry.name, 20f, true))
-        val preview = RoutePreview(this)
+        preview = RoutePreview(this)
         root.addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)))
         root.add(text(routeSummary(entry), 15f))
+        mapStatus = root.add(text("", 14f)) as TextView
+        mapButton = root.add(button("Télécharger le fond de carte") { downloadMap(id) }) as android.widget.Button
 
         root.add(primaryButton("Suivre cet itinéraire") {
             routes.activeId = id
-            if (Hub.serviceRunning) routes.load(id)?.let { Navigator.start(it) }
+            if (Hub.serviceRunning) routes.load(id)?.let { Navigator.start(it, MapData.load(this, id)) }
             Toast.makeText(this, "Itinéraire suivi : ${entry.name}", Toast.LENGTH_SHORT).show()
             finish()
         })
@@ -175,7 +215,12 @@ class RouteActivity : Activity() {
                 if (isDestroyed) return@post
                 turnsBox.removeAllViews()
                 if (route == null) { turnsBox.add(text("Fichier introuvable ou illisible.", 14f)); return@post }
+                loaded = route
+                preview.map = MapData.load(this, id)
                 preview.route = route
+                renderMap(id)
+                // Juste après un import : fond de carte téléchargé d'office.
+                if (!MapData.exists(this, id)) downloadMap(id)
                 turnsBox.add(text("Déduits de la forme du tracé (changement de direction de plus de 35°). Pas de noms de rue.", 13f).apply { alpha = 0.6f })
                 turnsBox.add(turnRow("0,0 km", "Départ"))
                 route.turns.forEach { turnsBox.add(turnRow(String.format(Locale.FRANCE, "%.1f km", it.atM / 1000), it.kind.label)) }
@@ -198,6 +243,9 @@ class RouteActivity : Activity() {
 class RoutePreview(context: android.content.Context) : View(context) {
     var route: Route? = null
         set(v) { field = v; invalidate() }
+    var map: List<MapWay>? = null
+        set(v) { field = v; invalidate() }
+    private val base = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = resources.displayMetrics.density }
     private val amber = Color.rgb(0xFF, 0x8A, 0x1F)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = amber; style = Paint.Style.STROKE; strokeWidth = 3 * resources.displayMetrics.density
@@ -221,6 +269,27 @@ class RoutePreview(context: android.content.Context) : View(context) {
         val oy = (height + h * scale) / 2 + ys.min() * scale
         fun px(i: Int) = (ox + xs[i] * scale).toFloat()
         fun py(i: Int) = (oy - ys[i] * scale).toFloat()
+        map?.let { ways ->
+            val kx = 111_320.0 * Math.cos(Math.toRadians(lat0)) / 1e6; val ky = 111_320.0 / 1e6
+            val la0 = lat0 * 1e6; val lo0 = lon0 * 1e6
+            val p = Path()
+            for (w in ways) {
+                p.rewind()
+                for (i in w.lat.indices) {
+                    val x = (ox + (w.lon[i] - lo0) * kx * scale).toFloat(); val y = (oy - (w.lat[i] - la0) * ky * scale).toFloat()
+                    if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                }
+                if (w.area) { p.close(); base.style = Paint.Style.FILL } else base.style = Paint.Style.STROKE
+                base.color = when (w.kind) {
+                    MapKind.FOREST -> NavPainter.MAP_FOREST
+                    MapKind.WATER -> NavPainter.MAP_WATER
+                    MapKind.MAJOR, MapKind.MEDIUM -> NavPainter.MAP_MEDIUM
+                    MapKind.STREAM -> NavPainter.MAP_STREAM
+                    else -> NavPainter.MAP_RIDDEN
+                }
+                c.drawPath(p, base)
+            }
+        }
         val path = Path().apply { moveTo(px(0), py(0)); for (i in 1 until r.size) lineTo(px(i), py(i)) }
         c.drawPath(path, line)
         val d = resources.displayMetrics.density
