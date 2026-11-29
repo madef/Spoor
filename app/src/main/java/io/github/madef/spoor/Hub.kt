@@ -24,12 +24,24 @@ class Metric {
     private var sum = 0.0
     private var count = 0
 
+    private val recent = ArrayDeque<Pair<Long, Double>>()
+
     @Synchronized
     fun update(v: Double) {
         value = v
         at = SystemClock.elapsedRealtime()
         sum += v
         count++
+        recent.addLast(at to v)
+        while (recent.isNotEmpty() && at - recent.first().first > 10_000) recent.removeFirst()
+    }
+
+    /** Moyenne glissante sur les dernières [ms] millisecondes (ex. puissance 3 s). */
+    @Synchronized
+    fun rolling(ms: Long): Double? {
+        val now = SystemClock.elapsedRealtime()
+        val values = recent.filter { now - it.first <= ms }.map { it.second }
+        return if (values.isEmpty()) null else values.average()
     }
 
     @Synchronized
@@ -40,7 +52,7 @@ class Metric {
 
     @Synchronized
     fun reset() {
-        value = null; at = 0; sum = 0.0; count = 0
+        value = null; at = 0; sum = 0.0; count = 0; recent.clear()
     }
 }
 
@@ -51,7 +63,34 @@ object Hub {
     val power = Metric()
     val cadence = Metric()
     val heartRate = Metric()
+    /** Vitesse du capteur de roue (prioritaire) et vitesse GPS. */
     val speed = Metric()
+    val gpsSpeed = Metric()
+
+    // GPS et session.
+    @Volatile var sessionStart = 0L
+    @Volatile var distanceM = 0.0
+    @Volatile var movingMs = 0L
+    @Volatile var elevationGainM = 0.0
+    @Volatile var gpsFixAt = 0L
+    @Volatile var gpsAccuracyM = 0f
+    @Volatile var satsUsed = 0
+    @Volatile var satsVisible = 0
+    @Volatile var gpsEnabled = false
+
+    /** Distances (m) des véhicules signalés par le radar, la plus proche en premier. */
+    @Volatile var radarDistances: List<Int> = emptyList()
+    @Volatile var radarConnected = false
+
+    val gpsFresh: Boolean get() = SystemClock.elapsedRealtime() - gpsFixAt < 5000
+
+    /** Vitesse à afficher : capteur de roue s'il émet, sinon GPS. */
+    fun currentSpeed(): Double? = if (speed.fresh) speed.value else if (gpsSpeed.fresh) gpsSpeed.value else null
+
+    /** Vitesse moyenne en mouvement, en km/h. */
+    fun averageSpeed(): Double? = if (movingMs < 10_000) null else distanceM / (movingMs / 1000.0) * 3.6
+
+    fun elapsedMs(): Long = if (sessionStart == 0L) 0 else SystemClock.elapsedRealtime() - sessionStart
 
     @Volatile var radarSummary: String? = null
     @Volatile var radarAt: Long = 0
@@ -62,6 +101,9 @@ object Hub {
 
     /** Moment où le service a rallumé l'écran sur un geste (horloge elapsedRealtime). */
     @Volatile var wokeAt = 0L
+
+    /** Écran à afficher quand un geste rallume l'écran. */
+    @Volatile var wakeTarget: Class<*> = RideActivity::class.java
 
     /** Adresse du capteur -> état de connexion lisible. */
     val deviceStatus = ConcurrentHashMap<String, String>()
@@ -97,8 +139,11 @@ object Hub {
     fun logText(max: Int = 40): String = synchronized(logLines) { logLines.take(max).joinToString("\n") }
 
     fun resetSession() {
-        power.reset(); cadence.reset(); heartRate.reset(); speed.reset()
+        power.reset(); cadence.reset(); heartRate.reset(); speed.reset(); gpsSpeed.reset()
         radarSummary = null
         radarVehicles = 0
+        radarDistances = emptyList()
+        sessionStart = SystemClock.elapsedRealtime()
+        distanceM = 0.0; movingMs = 0; elevationGainM = 0.0
     }
 }

@@ -6,6 +6,9 @@
         android:name="android.hardware.bluetooth_le"
         android:required="true" />
     <uses-feature
+        android:name="android.hardware.location.gps"
+        android:required="false" />
+    <uses-feature
         android:name="android.hardware.sensor.proximity"
         android:required="false" />
 
@@ -16,12 +19,21 @@
         tools:targetApi="s" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
+    <!-- GPS direct (LocationManager), sans services Google. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+
     <!-- Service au premier plan qui garde capteurs et proximité actifs. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Mise à jour automatique depuis GitHub. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Rallumer l'écran depuis le service (à accorder à la main depuis Android 14). -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
@@ -31,7 +43,7 @@
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.DarkActionBar">
+        android:theme="@style/Spoor.Config">
 
         <activity
             android:name=".MainActivity"
@@ -50,17 +62,36 @@
             android:parentActivityName=".MainActivity" />
 
         <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="Réglages"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
+            android:name=".RideActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:showWhenLocked="true"
+            android:theme="@style/Spoor.Ride"
+            android:turnScreenOn="true" />
+
+        <activity
             android:name=".RideTestActivity"
             android:exported="false"
-            android:label="Écran de test"
+            android:label="Diagnostic"
             android:launchMode="singleTask"
             android:parentActivityName=".MainActivity"
             android:showWhenLocked="true"
             android:turnScreenOn="true" />
 
+        <receiver
+            android:name=".InstallReceiver"
+            android:exported="false" />
+
         <service
             android:name=".SpoorService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|location" />
     </application>
 </manifest>

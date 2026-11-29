@@ -1,0 +1,89 @@
+package io.github.madef.spoor
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings as AndroidSettings
+import android.text.InputType
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+
+/** Réglages, en style Android classique. */
+class SettingsActivity : Activity() {
+
+    private lateinit var settings: Settings
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        settings = Settings(this)
+        val root = column()
+
+        root.add(title("Écran de sortie"))
+        root.add(check("Plein écran (masquer les barres système)", settings.fullscreen) { settings.fullscreen = it })
+        root.add(check("Verrouiller le tactile au démarrage", settings.lockAtStart) { settings.lockAtStart = it })
+        root.add(numberField("Retour en éco après un réveil (s, 0 = jamais)", settings.ecoReturnS, allowZero = true) {
+            settings.ecoReturnS = it
+        })
+
+        root.add(title("Gestes du capteur de proximité"))
+        root.add(text("Passage simple : la main passe devant le capteur moins longtemps que la durée max d'un passage. " +
+            "Double passage : un second passage dans le délai. Main posée : la main reste devant au moins la durée indiquée.", 14f))
+        root.add(numberField("Durée max d'un passage (ms)", settings.maxPassMs) { settings.maxPassMs = it })
+        root.add(numberField("Délai du second passage (ms)", settings.doubleWindowMs) { settings.doubleWindowMs = it })
+        root.add(numberField("Durée main posée (ms)", settings.holdMs) { settings.holdMs = it })
+        root.add(check("Rallumer l'écran sur un geste quand il est éteint", settings.wakeOnGesture) { settings.wakeOnGesture = it })
+
+        root.add(title("Capteur de vitesse"))
+        root.add(numberField("Circonférence de roue (mm)", settings.wheelMm.toLong()) { settings.wheelMm = it.toInt() })
+
+        root.add(title("Autorisations Android"))
+        if (Build.VERSION.SDK_INT >= 34) {
+            root.add(button("Notifications plein écran (réveil de l'écran)") {
+                startActivity(Intent(AndroidSettings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).setData(Uri.parse("package:$packageName")))
+            })
+        }
+        root.add(button("Optimisation de batterie") {
+            startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        })
+        root.add(button("Réglages Android de l'appli") {
+            startActivity(Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$packageName")))
+        })
+
+        setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private fun check(label: String, value: Boolean, save: (Boolean) -> Unit) = CheckBox(this).apply {
+        text = label
+        textSize = 16f
+        isChecked = value
+        setOnCheckedChangeListener { _, checked -> save(checked) }
+    }
+
+    private fun numberField(label: String, value: Long, allowZero: Boolean = false, save: (Long) -> Unit): LinearLayout = row().apply {
+        val min = if (allowZero) 0L else 1L
+        add(text(label, 15f), 1f)
+        add(EditText(this@SettingsActivity).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(value.toString())
+            setEms(4)
+            setOnFocusChangeListener { _, focused ->
+                if (!focused) text.toString().toLongOrNull()?.let { if (it >= min) save(it) }
+            }
+            setOnEditorActionListener { v, _, _ ->
+                v.text.toString().toLongOrNull()?.let { if (it >= min) save(it) }
+                false
+            }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    s?.toString()?.toLongOrNull()?.let { if (it >= min) save(it) }
+                }
+            })
+        })
+    }
+}

@@ -64,4 +64,19 @@ class Settings(context: Context) {
     var wheelMm: Int
         get() = prefs.getInt("wheelMm", 2150)
         set(v) = prefs.edit().putInt("wheelMm", v).apply()
+
+    /** Écran de sortie en plein écran (barres système masquées). */
+    var fullscreen: Boolean
+        get() = prefs.getBoolean("fullscreen", true)
+        set(v) = prefs.edit().putBoolean("fullscreen", v).apply()
+
+    /** Verrouiller le tactile dès l'ouverture de l'écran de sortie. */
+    var lockAtStart: Boolean
+        get() = prefs.getBoolean("lockAtStart", true)
+        set(v) = prefs.edit().putBoolean("lockAtStart", v).apply()
+
+    /** Après un réveil depuis l'éco, retour automatique en éco au bout de N secondes (0 = jamais). */
+    var ecoReturnS: Long
+        get() = prefs.getLong("ecoReturnS", 10)
+        set(v) = prefs.edit().putLong("ecoReturnS", v).apply()
 }

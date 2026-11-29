@@ -139,6 +139,7 @@ class RideTestActivity : Activity() {
         super.onResume()
         Hub.addDataListener(refresh)
         Hub.addGestureListener(onGesture)
+        Hub.wakeTarget = RideTestActivity::class.java
         handler.post(ticker)
         if (SystemClock.elapsedRealtime() - Hub.wokeAt < 5000) {
             Hub.wokeAt = 0

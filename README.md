@@ -2,9 +2,14 @@
 
 Compteur GPS vélo pour téléphone Android (Fairphone, Pixel…), en Kotlin natif, avec capteurs Bluetooth LE.
 
-> **Version de test.** Interface volontairement simple, pas encore de GPS ni d'enregistrement de sortie.
+> **Version de test.** Pas encore d'enregistrement de sortie ni de navigation.
 
 ## Ce que fait cette version
+
+- **Écran de sortie** noir et orange (pensé pour l'OLED), une seule page : tuiles selon les capteurs enregistrés (puissance 3 s, vitesse, cadence, cardio avec leur moyenne, D+, heure, durée, distance), bandeau radar vertical à droite, zone carte à la demande (vide pour l'instant).
+- **GPS** à 1 Hz par la puce GNSS (LocationManager, sans services Google) : vitesse, distance, temps en mouvement, dénivelé positif.
+- **Mise à jour automatique** : au lancement, Spoor compare son numéro de build à la release « test » de GitHub et propose d'installer la nouvelle version.
+- **Diagnostic** : l'ancien écran de test (journal, valeurs brutes).
 
 - **Capteurs** : recherche Bluetooth LE, ajout et retrait de capteurs. Profils lus : puissance (0x1818, puissance et cadence, ex. Favero Assioma), cardio (0x180D), vitesse/cadence (0x1816) et radar Garmin Varia (service propriétaire, décodage à vérifier).
 - **Écran de test** : valeurs instantanées et moyennes, état des capteurs, journal.

@@ -134,6 +134,7 @@ class BleSensors(private val context: Context, private val settings: Settings) {
         private var gatt: BluetoothGatt? = null
         private var closed = false
         private var needsBond = false
+        private var hasRadar = false
         private var lastVehicles = 0
         private val pending = ArrayDeque<BluetoothGattDescriptor>()
         private val subscribed = mutableListOf<String>()
@@ -198,6 +199,11 @@ class BleSensors(private val context: Context, private val settings: Settings) {
                 if (gatt === g) gatt = null
                 pending.clear()
                 subscribed.clear()
+                if (hasRadar) {
+                    hasRadar = false
+                    Hub.radarConnected = false
+                    Hub.radarDistances = emptyList()
+                }
                 // 5 / 15 : authentification insuffisante ; 19 : coupé par le capteur (souvent faute d'appairage).
                 if (status == 5 || status == 15 || (status == 19 && sensor.kind == Kinds.RADAR)) needsBond = true
                 if (!closed) {
@@ -237,6 +243,10 @@ class BleSensors(private val context: Context, private val settings: Settings) {
         private fun writeNext(g: BluetoothGatt) {
             val d = pending.removeFirstOrNull()
             if (d == null) {
+                if ("radar" in subscribed) {
+                    hasRadar = true
+                    Hub.radarConnected = true
+                }
                 setStatus("reçoit : ${subscribed.joinToString()}")
                 return
             }
@@ -333,6 +343,7 @@ class BleSensors(private val context: Context, private val settings: Settings) {
             }
             Hub.radarAt = SystemClock.elapsedRealtime()
             Hub.radarVehicles = count
+            Hub.radarDistances = distances.sorted()
             if (count != lastVehicles) {
                 Hub.log(if (count > lastVehicles) "RADAR : $count véhicule(s), plus proche ≈ ${distances.minOrNull()} m" else "RADAR : $count véhicule(s)")
                 if (count > lastVehicles) alert()

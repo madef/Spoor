@@ -30,6 +30,7 @@ class SpoorService : Service(), SensorEventListener {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var settings: Settings
     private lateinit var ble: BleSensors
+    private lateinit var gps: GpsTracker
     private lateinit var gestures: ProximityGestures
     private var sensorManager: SensorManager? = null
     private var proximity: Sensor? = null
@@ -44,7 +45,9 @@ class SpoorService : Service(), SensorEventListener {
         createChannels()
         try {
             if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+                var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                if (hasLocation()) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                startForeground(NOTIF_ID, buildNotification(), type)
             } else {
                 startForeground(NOTIF_ID, buildNotification())
             }
@@ -80,7 +83,13 @@ class SpoorService : Service(), SensorEventListener {
 
         ble = BleSensors(this, settings)
         ble.sync()
+
+        gps = GpsTracker(this)
+        if (hasLocation()) gps.start() else Hub.log("Localisation non autorisée : pas de GPS")
     }
+
+    private fun hasLocation() =
+        checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -98,6 +107,7 @@ class SpoorService : Service(), SensorEventListener {
         sensorManager?.unregisterListener(this)
         if (::gestures.isInitialized) gestures.cancel()
         if (::ble.isInitialized) ble.closeAll()
+        if (::gps.isInitialized) gps.stop()
         cpuLock?.let { if (it.isHeld) it.release() }
         Hub.log("Service arrêté")
         super.onDestroy()
@@ -144,7 +154,7 @@ class SpoorService : Service(), SensorEventListener {
         )
         screenLock.acquire(3000)
 
-        val intent = Intent(this, RideTestActivity::class.java)
+        val intent = Intent(this, Hub.wakeTarget)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(RideTestActivity.EXTRA_WOKEN, true)
         val pi = PendingIntent.getActivity(this, 1, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -193,7 +203,7 @@ class SpoorService : Service(), SensorEventListener {
 
     private fun buildNotification(): Notification {
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, RideTestActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+            this, 0, Intent(this, RideActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
         val stop = PendingIntent.getService(
             this, 2, Intent(this, SpoorService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
@@ -201,7 +211,7 @@ class SpoorService : Service(), SensorEventListener {
         return Notification.Builder(this, CHANNEL_RUN)
             .setSmallIcon(R.drawable.ic_spoor)
             .setContentTitle("Spoor actif")
-            .setContentText("Capteurs et capteur de proximité écoutés")
+            .setContentText("Sortie en cours : GPS, capteurs et gestes actifs")
             .setOngoing(true)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Arrêter", stop).build())
