@@ -81,6 +81,7 @@ class RideTestActivity : Activity() {
         buttons.add(button("Verrouiller le tactile") { setTouchLock(true) }, 1f)
         buttons.add(button("Mode éco") { setEco(true) }, 1f)
         content.add(buttons)
+        content.add(button("Tester le réseau") { NetTest.run() })
         content.add(CheckBox(this).apply {
             text = "Garder l'écran allumé (décocher pour tester le réveil écran éteint)"
             isChecked = settings.keepScreenOn
