@@ -39,6 +39,11 @@ class RideActivity : Activity() {
 
     private val refresh: () -> Unit = { view.invalidate() }
     private val onGesture: (Gesture) -> Unit = { g -> applyGesture(g) }
+    /** Virage proche ou hors tracé : on sort de l'éco pour montrer le bandeau. */
+    private val onNavAlert: (NavAlert) -> Unit = { a ->
+        if ((a == NavAlert.APPROACH || a == NavAlert.OFF_ROUTE) && view.eco && settings.navWake) wakeFromEco(withMap = false)
+        view.invalidate()
+    }
     private val ticker = object : Runnable {
         override fun run() {
             if (!view.eco) view.invalidate()
@@ -66,8 +71,25 @@ class RideActivity : Activity() {
         root.addView(controls, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(72), Gravity.BOTTOM))
         setContentView(root)
         setLocked(settings.lockAtStart)
+        handleSimulate(intent)
         if (!Hub.serviceRunning) SpoorService.start(this)
         applyKeepScreenOn()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleSimulate(intent)
+    }
+
+    /** Simulation demandée depuis le détail d'un itinéraire. */
+    private fun handleSimulate(intent: Intent?) {
+        val id = intent?.getStringExtra(EXTRA_SIMULATE) ?: return
+        intent.removeExtra(EXTRA_SIMULATE)
+        val r = Routes(this).load(id) ?: return
+        Routes(this).activeId = id
+        Navigator.start(r)
+        Navigator.startSimulation()
+        setLocked(false)
     }
 
     override fun onResume() {
@@ -75,6 +97,7 @@ class RideActivity : Activity() {
         Hub.wakeTarget = RideActivity::class.java
         Hub.addDataListener(refresh)
         Hub.addGestureListener(onGesture)
+        Navigator.addAlertListener(onNavAlert)
         handler.post(ticker)
         applyFullscreen()
         if (SystemClock.elapsedRealtime() - Hub.wokeAt < 5000) {
@@ -86,6 +109,7 @@ class RideActivity : Activity() {
     override fun onPause() {
         Hub.removeDataListener(refresh)
         Hub.removeGestureListener(onGesture)
+        Navigator.removeAlertListener(onNavAlert)
         handler.removeCallbacks(ticker)
         super.onPause()
     }
@@ -127,16 +151,23 @@ class RideActivity : Activity() {
     private fun openMenu() {
         if (view.eco) setEco(false)
         if (view.touchLocked) setLocked(false)
-        val items = arrayOf("Terminer la sortie", "Champs de l'écran", "Réglages", "Capteurs", "Accueil (la sortie continue)", "Continuer")
+        val items = mutableListOf("Terminer la sortie", "Itinéraire à suivre")
+        if (Navigator.active) items += "Arrêter la navigation"
+        if (Navigator.simulating) { items += "Simulation : avancer de 1 km"; items += "Arrêter la simulation" }
+        items += listOf("Champs de l'écran", "Réglages", "Capteurs", "Accueil (la sortie continue)", "Continuer")
         AlertDialog.Builder(this)
             .setTitle("Sortie en cours")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> confirmEnd()
-                    1 -> startActivity(Intent(this, FieldsActivity::class.java))
-                    2 -> startActivity(Intent(this, SettingsActivity::class.java))
-                    3 -> startActivity(Intent(this, SensorsActivity::class.java))
-                    4 -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            .setItems(items.toTypedArray()) { _, which ->
+                when (items[which]) {
+                    "Terminer la sortie" -> confirmEnd()
+                    "Itinéraire à suivre" -> startActivity(Intent(this, RoutesActivity::class.java))
+                    "Arrêter la navigation" -> { Navigator.stop(); Routes(this).activeId = null; view.invalidate() }
+                    "Simulation : avancer de 1 km" -> Navigator.simulationSkip(1000.0)
+                    "Arrêter la simulation" -> Navigator.stopSimulation()
+                    "Champs de l'écran" -> startActivity(Intent(this, FieldsActivity::class.java))
+                    "Réglages" -> startActivity(Intent(this, SettingsActivity::class.java))
+                    "Capteurs" -> startActivity(Intent(this, SensorsActivity::class.java))
+                    "Accueil (la sortie continue)" -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                 }
             }
             .show()
@@ -271,6 +302,7 @@ class RideActivity : Activity() {
     }
 
     companion object {
+        const val EXTRA_SIMULATE = "simulate"
         private const val UNLOCK_MS = 1500L
         private const val AUTO_LOCK_MS = 30_000L
     }

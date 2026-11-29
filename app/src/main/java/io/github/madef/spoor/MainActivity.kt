@@ -34,6 +34,9 @@ class MainActivity : Activity() {
         status = root.add(text("", 15f)) as TextView
 
         root.add(section("CONFIGURATION"))
+        root.add(listItem("Itinéraires", "Importer un GPX ou un itinéraire Strava, choisir celui à suivre") {
+            startActivity(Intent(this, RoutesActivity::class.java))
+        })
         root.add(listItem("Capteurs", "Rechercher, ajouter et retirer des capteurs Bluetooth") {
             startActivity(Intent(this, SensorsActivity::class.java))
         })
@@ -75,7 +78,12 @@ class MainActivity : Activity() {
     }
 
     private fun updateStatus() {
-        startButton.text = if (Hub.serviceRunning) "Reprendre la sortie" else "Démarrer une sortie"
+        val routeName = Routes(this).let { r -> r.activeId?.let { id -> r.list().firstOrNull { it.id == id }?.name } }
+        startButton.text = when {
+            Hub.serviceRunning -> "Reprendre la sortie"
+            routeName != null -> "Démarrer avec « $routeName »"
+            else -> "Démarrer une sortie"
+        }
         stopButton.visibility = if (Hub.serviceRunning) android.view.View.VISIBLE else android.view.View.GONE
         val lines = mutableListOf<String>()
         lines += if (Hub.serviceRunning) "Sortie en cours" else "Aucune sortie en cours"

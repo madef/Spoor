@@ -21,6 +21,10 @@ Compteur GPS vélo pour téléphone Android (Fairphone, Pixel…), en Kotlin nat
 - **Verrouillage du tactile** : l'écran de test ignore toutes les touches (et le retour). Déverrouillage par main posée ou appui long sur volume bas. Les gestes système (accueil, notifications) restent actifs : une appli classique ne peut pas les bloquer.
 - **Réveil de l'écran** : écran éteint, un geste rallume l'écran et affiche Spoor par-dessus le verrouillage.
 
+## Navigation (branche de travail, appli « Spoor Nav »)
+
+Sur la branche `claude/project-thread-3lajkq`, en cours d'essai : import d'itinéraires (fichier GPX, itinéraires Strava), virages déduits de la forme du tracé, bandeau du prochain virage sur l'écran de sortie, carte du tracé à la demande, alerte hors tracé, simulation. Cette branche compile une appli distincte, **Spoor Nav** (`io.github.madef.spoor.nav`), publiée dans la release **nav** : <https://github.com/madef/spoor/releases/tag/nav>. Elle s'installe à côté de Spoor sans la remplacer.
+
 ## Installer l'APK
 
 Chaque push sur `main` compile l'APK avec GitHub Actions et le publie dans la release **test** :

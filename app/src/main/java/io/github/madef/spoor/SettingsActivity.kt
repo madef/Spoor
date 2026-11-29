@@ -30,6 +30,9 @@ class SettingsActivity : Activity() {
             settings.ecoReturnS = it
         })
 
+        root.add(section("NAVIGATION"))
+        root.add(check("Rallumer l'écran à 150 m d'un virage et hors tracé", settings.navWake) { settings.navWake = it })
+
         root.add(section("GESTES DU CAPTEUR DE PROXIMITÉ"))
         root.add(text("Passage simple : la main passe devant le capteur moins longtemps que la durée max d'un passage. " +
             "Double passage : un second passage dans le délai. Main posée : la main reste devant au moins la durée indiquée.", 14f))

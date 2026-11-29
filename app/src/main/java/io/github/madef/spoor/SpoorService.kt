@@ -131,8 +131,29 @@ class SpoorService : Service(), SensorEventListener {
             try { recorder.add(loc) } catch (_: Exception) {}
             Wind.onLocation(loc)
             estimator.onFix(loc)
+            Navigator.onLocation(loc.latitude, loc.longitude,
+                if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 1.5f) loc.bearing.toDouble() else null)
         }
+        // Itinéraire choisi avant la sortie.
+        Routes(this).activeId?.let { id ->
+            if (Navigator.route?.id != id) Routes(this).load(id)?.let { Navigator.start(it) }
+        }
+        Navigator.addAlertListener(onNavAlert)
         if (hasLocation()) gps.start() else Hub.log("Localisation non autorisée : pas de GPS")
+    }
+
+    /** Annonces de navigation : vibration, et réveil de l'écran s'il est éteint. */
+    private val onNavAlert: (NavAlert) -> Unit = { a ->
+        val vm = getSystemService(VibratorManager::class.java)
+        val effect = when (a) {
+            NavAlert.APPROACH -> VibrationEffect.createWaveform(longArrayOf(0, 120, 120, 120), -1)
+            NavAlert.OFF_ROUTE -> VibrationEffect.createWaveform(longArrayOf(0, 500, 200, 500), -1)
+            NavAlert.BACK_ON_ROUTE -> VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE)
+            NavAlert.ARRIVED -> VibrationEffect.createWaveform(longArrayOf(0, 80, 80, 80, 80, 300), -1)
+        }
+        vm?.defaultVibrator?.vibrate(effect)
+        val screenOn = getSystemService(PowerManager::class.java).isInteractive
+        if (!screenOn && settings.navWake && (a == NavAlert.APPROACH || a == NavAlert.OFF_ROUTE)) wakeScreen()
     }
 
     /** Envoi automatique à Strava, en arrière-plan, si le connecteur est actif. */
@@ -140,6 +161,10 @@ class SpoorService : Service(), SensorEventListener {
         val strava = Strava(this)
         val file = recorder.lastFile ?: return
         if (!strava.connected || !strava.autoUpload || recorder.points < 30) return
+        if (Hub.simulationUsed) {
+            Hub.log("Simulation de navigation pendant la sortie : pas d'envoi à Strava")
+            return
+        }
         // Copie : en-cours.gpx sera écrasé par la sortie suivante.
         val copy = java.io.File(cacheDir, recorder.lastName ?: "sortie.gpx")
         file.copyTo(copy, overwrite = true)
@@ -169,6 +194,7 @@ class SpoorService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         Hub.serviceRunning = false
+        Navigator.removeAlertListener(onNavAlert)
         sensorManager?.unregisterListener(this)
         if (::gestures.isInitialized) gestures.cancel()
         if (::ble.isInitialized) ble.closeAll()
@@ -186,6 +212,8 @@ class SpoorService : Service(), SensorEventListener {
             uploadToStrava()
             Hub.log(Hub.lastRide ?: "")
         }
+        Navigator.stop()
+        Hub.simulationUsed = false
         cpuLock?.let { if (it.isHeld) it.release() }
         Hub.log("Service arrêté")
         super.onDestroy()

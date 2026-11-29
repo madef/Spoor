@@ -47,6 +47,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
+    private val nav = NavPainter(resources.displayMetrics.density, amber, amberDim, amberFaint, alert, condensed, labelFace)
     private val clock = SimpleDateFormat("HH:mm", Locale.FRANCE)
     private val battery = context.getSystemService(BatteryManager::class.java)
 
@@ -81,16 +82,29 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         drawStatus(canvas, left, right, top, statusH, kinds)
         top += statusH + dp(10f)
 
+        // Navigation : bandeau du prochain virage et progression, toujours visibles.
+        if (Navigator.active) {
+            val big = nav.big()
+            val h = dp(if (big) 124f else 84f)
+            nav.drawBanner(canvas, RectF(left, top, right, top + h), big)
+            top += h + dp(8f)
+            top += nav.drawProgress(canvas, left, right, top) + dp(6f)
+        }
+
         // Zone carte (à la demande).
         var contentBottom = bottom
         if (mapShown) {
-            val mapTop = top + (bottom - top) * 0.52f
+            val mapTop = top + (bottom - top) * (if (Navigator.active) 0.40f else 0.52f)
             val r = RectF(left, mapTop, right, bottom)
-            canvas.drawRoundRect(r, dp(10f), dp(10f), linePaint)
-            labelPaint.textSize = dp(13f)
-            labelPaint.textAlign = Paint.Align.CENTER
-            canvas.drawText("CARTE : BIENTÔT", r.centerX(), r.centerY(), labelPaint)
-            labelPaint.textAlign = Paint.Align.LEFT
+            if (Navigator.active) {
+                nav.drawMap(canvas, r)
+            } else {
+                canvas.drawRoundRect(r, dp(10f), dp(10f), linePaint)
+                labelPaint.textSize = dp(13f)
+                labelPaint.textAlign = Paint.Align.CENTER
+                canvas.drawText("AUCUN ITINÉRAIRE SUIVI", r.centerX(), r.centerY(), labelPaint)
+                labelPaint.textAlign = Paint.Align.LEFT
+            }
             contentBottom = mapTop - dp(12f)
         }
 
@@ -102,7 +116,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         val rows = (tiles.size + 1) / 2
         val gap = dp(12f)
         val wantRow = dp(108f)
-        val scale = ((contentBottom - top) / (rows * wantRow + gap * (rows - 1))).coerceAtMost(1f)
+        val scale = ((contentBottom - top) / (rows * wantRow + gap * (rows - 1))).coerceIn(0.3f, 1f)
         val rowH = wantRow * scale
         val colW = (right - left - dp(12f)) / 2
         tiles.forEachIndexed { i, t ->

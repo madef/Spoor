@@ -14,6 +14,9 @@ import java.net.URLEncoder
  * l'identifiant et le secret restent sur son téléphone, jamais dans le dépôt.
  */
 class Strava(context: Context) {
+    private val scheme = if (context.packageName.endsWith(".nav")) "spoornav" else "spoor"
+    val redirect = "$scheme://localhost/strava"
+
     private val prefs = context.applicationContext.getSharedPreferences("strava", Context.MODE_PRIVATE)
 
     var clientId: String
@@ -43,10 +46,10 @@ class Strava(context: Context) {
 
     fun authorizeUri(): Uri = Uri.parse("https://www.strava.com/oauth/mobile/authorize").buildUpon()
         .appendQueryParameter("client_id", clientId)
-        .appendQueryParameter("redirect_uri", REDIRECT)
+        .appendQueryParameter("redirect_uri", redirect)
         .appendQueryParameter("response_type", "code")
         .appendQueryParameter("approval_prompt", "auto")
-        .appendQueryParameter("scope", "read,profile:read_all,activity:write")
+        .appendQueryParameter("scope", "read,read_all,profile:read_all,activity:write")
         .build()
 
     fun disconnect() {
@@ -172,7 +175,39 @@ class Strava(context: Context) {
         }
     }
 
-    companion object {
-        const val REDIRECT = "spoor://localhost/strava"
+    /** Itinéraires Strava de l'athlète (les siens et ceux qu'il a enregistrés). */
+    class RouteSummary(val id: String, val name: String, val distanceM: Double, val gainM: Double)
+
+    fun listRoutes(): List<RouteSummary> {
+        val athleteId = getJson("https://www.strava.com/api/v3/athlete").getLong("id")
+        val out = mutableListOf<RouteSummary>()
+        var page = 1
+        while (page <= 5) {
+            val arr = getArray("https://www.strava.com/api/v3/athletes/$athleteId/routes?per_page=50&page=$page")
+            for (i in 0 until arr.length()) {
+                val r = arr.getJSONObject(i)
+                out += RouteSummary(
+                    r.optString("id_str").ifEmpty { r.optLong("id").toString() },
+                    r.optString("name").ifBlank { "Itinéraire Strava" },
+                    r.optDouble("distance", 0.0), r.optDouble("elevation_gain", 0.0),
+                )
+            }
+            if (arr.length() < 50) break
+            page++
+        }
+        return out
+    }
+
+    /** Fichier GPX d'un itinéraire Strava. */
+    fun routeGpx(id: String): String {
+        val conn = URL("https://www.strava.com/api/v3/routes/$id/export_gpx").openConnection() as HttpURLConnection
+        conn.setRequestProperty("Authorization", "Bearer " + token())
+        return read(conn)
+    }
+
+    private fun getArray(url: String): org.json.JSONArray {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.setRequestProperty("Authorization", "Bearer " + token())
+        return org.json.JSONArray(read(conn))
     }
 }

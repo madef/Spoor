@@ -114,4 +114,9 @@ class Settings(context: Context) {
     var riderKg: Long
         get() = prefs.getLong("riderKg", 75)
         set(v) = prefs.edit().putLong("riderKg", v).apply()
+
+    /** Rallumer l'écran à l'approche d'un virage ou hors tracé. */
+    var navWake: Boolean
+        get() = prefs.getBoolean("navWake", true)
+        set(v) = prefs.edit().putBoolean("navWake", v).apply()
 }
