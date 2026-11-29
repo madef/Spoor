@@ -24,25 +24,32 @@ class MainActivity : Activity() {
         settings = Settings(this)
 
         val root = column()
-        startButton = root.add(button("Démarrer une sortie") {
+        root.setPadding(dp(20), dp(20), dp(20), dp(20))
+        startButton = root.add(primaryButton("Démarrer une sortie") {
             if (ensurePermissions()) startActivity(Intent(this, RideActivity::class.java))
-        }.apply { textSize = 20f }) as Button
-        stopButton = root.add(button("Terminer la sortie") {
-            SpoorService.stop(this)
         }) as Button
+        stopButton = root.add(button("Terminer la sortie") { SpoorService.stop(this) }) as Button
 
-        root.add(title("État"))
+        root.add(section("ÉTAT"))
         status = root.add(text("", 15f)) as TextView
 
-        root.add(title("Configuration"))
-        root.add(button("Capteurs") { startActivity(Intent(this, SensorsActivity::class.java)) })
-        root.add(button("Réglages") { startActivity(Intent(this, SettingsActivity::class.java)) })
-        root.add(button("Diagnostic (journal, gestes, capteurs bruts)") {
+        root.add(section("CONFIGURATION"))
+        root.add(listItem("Capteurs", "Rechercher, ajouter et retirer des capteurs Bluetooth") {
+            startActivity(Intent(this, SensorsActivity::class.java))
+        })
+        root.add(listItem("Champs de l'écran", "Ordre et visibilité des données affichées") {
+            startActivity(Intent(this, FieldsActivity::class.java))
+        })
+        root.add(listItem("Réglages", "Écran de sortie, gestes, roue, autorisations") {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        })
+        root.add(listItem("Mise à jour", "Chercher une nouvelle version sur GitHub") {
+            Updater.check(this, quiet = false)
+        })
+        root.add(listItem("Diagnostic", "Journal, gestes et valeurs brutes des capteurs") {
             if (ensurePermissions()) startActivity(Intent(this, RideTestActivity::class.java))
         })
-        root.add(button("Accorder les autorisations") { ensurePermissions() })
-        root.add(button("Rechercher une mise à jour") { Updater.check(this, quiet = false) })
-        root.add(text("Version ${versionName()}", 13f))
+        root.add(text("Version ${versionName()}", 13f).apply { alpha = 0.6f; setPadding(0, dp(24), 0, 0) })
 
         setContentView(ScrollView(this).apply { addView(root) })
         ensurePermissions()
@@ -62,10 +69,11 @@ class MainActivity : Activity() {
     }
 
     private fun updateStatus() {
-        startButton.text = if (Hub.serviceRunning) "Reprendre l'écran de sortie" else "Démarrer une sortie"
-        stopButton.isEnabled = Hub.serviceRunning
+        startButton.text = if (Hub.serviceRunning) "Reprendre la sortie" else "Démarrer une sortie"
+        stopButton.visibility = if (Hub.serviceRunning) android.view.View.VISIBLE else android.view.View.GONE
         val lines = mutableListOf<String>()
         lines += if (Hub.serviceRunning) "Sortie en cours" else "Aucune sortie en cours"
+        if (!Hub.serviceRunning) Hub.lastRide?.let { lines += it }
         val sensors = settings.sensors
         lines += if (sensors.isEmpty()) "Aucun capteur enregistré" else sensors.joinToString("\n") {
             "${it.name} (${it.kind}) : ${Hub.deviceStatus[it.address] ?: "non connecté"}"

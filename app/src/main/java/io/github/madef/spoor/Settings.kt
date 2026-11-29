@@ -70,7 +70,7 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("fullscreen", true)
         set(v) = prefs.edit().putBoolean("fullscreen", v).apply()
 
-    /** Verrouiller le tactile dès l'ouverture de l'écran de sortie. */
+    /** Tactile verrouillé au démarrage et reverrouillé après 30 s sans toucher. */
     var lockAtStart: Boolean
         get() = prefs.getBoolean("lockAtStart", true)
         set(v) = prefs.edit().putBoolean("lockAtStart", v).apply()
@@ -79,4 +79,20 @@ class Settings(context: Context) {
     var ecoReturnS: Long
         get() = prefs.getLong("ecoReturnS", 10)
         set(v) = prefs.edit().putLong("ecoReturnS", v).apply()
+
+    /** Ordre et visibilité des champs de l'écran de sortie. */
+    var fields: List<FieldSetting>
+        get() {
+            val raw = prefs.getString("fields", null) ?: return FieldDefaults.list
+            val parsed = raw.split(",").mapNotNull { item ->
+                val parts = item.split(":")
+                val f = Field.entries.firstOrNull { it.name == parts.getOrNull(0) } ?: return@mapNotNull null
+                val v = Visibility.entries.firstOrNull { it.name == parts.getOrNull(1) } ?: Visibility.ALWAYS
+                FieldSetting(f, v)
+            }
+            // Ajoute les champs apparus dans une version plus récente.
+            val missing = FieldDefaults.list.filter { d -> parsed.none { it.field == d.field } }
+            return parsed + missing
+        }
+        set(v) = prefs.edit().putString("fields", v.joinToString(",") { "${it.field.name}:${it.visibility.name}" }).apply()
 }

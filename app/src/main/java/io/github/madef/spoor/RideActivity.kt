@@ -2,15 +2,23 @@ package io.github.madef.spoor
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 
 /**
  * Écran de sortie, noir et orange, une seule page.
@@ -27,6 +35,7 @@ class RideActivity : Activity() {
     private lateinit var view: RideView
     private val handler = Handler(Looper.getMainLooper())
     private var volumeLongPress = false
+    private lateinit var controls: LinearLayout
 
     private val refresh: () -> Unit = { view.invalidate() }
     private val onGesture: (Gesture) -> Unit = { g -> applyGesture(g) }
@@ -37,6 +46,13 @@ class RideActivity : Activity() {
         }
     }
     private val backToEco = Runnable { setEco(true) }
+    private val autoLock = Runnable { if (!view.touchLocked) setLocked(true) }
+    private var downX = 0f
+    private var downY = 0f
+    private val longPressUnlock = Runnable {
+        vibrate()
+        setLocked(false)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,8 +60,12 @@ class RideActivity : Activity() {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         view = RideView(this, settings)
-        setContentView(view)
-        view.touchLocked = settings.lockAtStart
+        controls = buildControls()
+        val root = FrameLayout(this)
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.addView(controls, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(72), Gravity.BOTTOM))
+        setContentView(root)
+        setLocked(settings.lockAtStart)
         if (!Hub.serviceRunning) SpoorService.start(this)
         applyKeepScreenOn()
     }
@@ -84,11 +104,87 @@ class RideActivity : Activity() {
         when (g) {
             Gesture.SINGLE -> if (view.eco) wakeFromEco(withMap = false) else setMap(!view.mapShown)
             Gesture.DOUBLE -> if (view.eco) wakeFromEco(withMap = true) else setEco(true)
-            Gesture.HOLD -> {
-                view.touchLocked = !view.touchLocked
-                Hub.log(if (view.touchLocked) "Tactile verrouillé" else "Tactile déverrouillé")
-            }
+            Gesture.HOLD -> openMenu()
         }
+    }
+
+    /** Tactile verrouillé : seul un appui long déverrouille. Déverrouillé : la barre de boutons apparaît. */
+    private fun setLocked(locked: Boolean) {
+        view.touchLocked = locked
+        controls.visibility = if (locked) View.GONE else View.VISIBLE
+        view.bottomInset = if (locked) 0f else dp(72).toFloat()
+        handler.removeCallbacks(autoLock)
+        if (!locked) scheduleAutoLock()
+        Hub.log(if (locked) "Tactile verrouillé" else "Tactile déverrouillé")
+    }
+
+    private fun scheduleAutoLock() {
+        handler.removeCallbacks(autoLock)
+        if (settings.lockAtStart) handler.postDelayed(autoLock, AUTO_LOCK_MS)
+    }
+
+    /** Menu de la sortie : ouvert par la main posée, l'appui long volume bas ou le bouton Menu. */
+    private fun openMenu() {
+        if (view.eco) setEco(false)
+        if (view.touchLocked) setLocked(false)
+        val items = arrayOf("Terminer la sortie", "Champs de l'écran", "Réglages", "Capteurs", "Accueil (la sortie continue)", "Continuer")
+        AlertDialog.Builder(this)
+            .setTitle("Sortie en cours")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> confirmEnd()
+                    1 -> startActivity(Intent(this, FieldsActivity::class.java))
+                    2 -> startActivity(Intent(this, SettingsActivity::class.java))
+                    3 -> startActivity(Intent(this, SensorsActivity::class.java))
+                    4 -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                }
+            }
+            .show()
+    }
+
+    private fun buildControls(): LinearLayout {
+        val amber = Color.rgb(0xFF, 0x8A, 0x1F)
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+        }
+        fun add(label: String, color: Int, action: () -> Unit) {
+            val b = Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 16f
+                setTextColor(color)
+                background = GradientDrawable().apply {
+                    setColor(Color.BLACK)
+                    setStroke(dp(2), color)
+                    cornerRadius = dp(10).toFloat()
+                }
+                setOnClickListener { action() }
+            }
+            bar.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                setMargins(dp(4), 0, dp(4), 0)
+            })
+        }
+        add("Verrouiller", amber) { setLocked(true) }
+        add("Carte", amber) { setMap(!view.mapShown) }
+        add("Éco", amber) { setEco(true) }
+        add("Menu", amber) { openMenu() }
+        return bar
+    }
+
+    private fun confirmEnd() {
+        AlertDialog.Builder(this)
+            .setTitle("Terminer la sortie ?")
+            .setMessage("La trace est enregistrée en GPX dans Téléchargements/Spoor.")
+            .setPositiveButton("Terminer") { _, _ ->
+                SpoorService.stop(this)
+                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                finish()
+            }
+            .setNegativeButton("Continuer", null)
+            .show()
     }
 
     private fun wakeFromEco(withMap: Boolean) {
@@ -121,7 +217,21 @@ class RideActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (view.touchLocked) return true
+        if (view.touchLocked) {
+            // Verrouillé : seul un appui long immobile d'un doigt déverrouille.
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x; downY = ev.y
+                    handler.postDelayed(longPressUnlock, UNLOCK_MS)
+                }
+                MotionEvent.ACTION_MOVE -> if (Math.hypot((ev.x - downX).toDouble(), (ev.y - downY).toDouble()) > dp(40)) {
+                    handler.removeCallbacks(longPressUnlock)
+                }
+                else -> handler.removeCallbacks(longPressUnlock)
+            }
+            return true
+        }
+        scheduleAutoLock()
         if (ev.actionMasked == MotionEvent.ACTION_UP && view.eco) {
             wakeFromEco(withMap = false)
             return true
@@ -132,18 +242,7 @@ class RideActivity : Activity() {
     @Deprecated("Retour système")
     override fun onBackPressed() {
         if (view.touchLocked) return
-        AlertDialog.Builder(this)
-            .setTitle("Sortie en cours")
-            .setItems(arrayOf("Continuer la sortie", "Revenir à l'accueil (la sortie continue)", "Terminer la sortie")) { _, which ->
-                when (which) {
-                    1 -> finish()
-                    2 -> {
-                        SpoorService.stop(this)
-                        finish()
-                    }
-                }
-            }
-            .show()
+        confirmEnd()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -160,10 +259,20 @@ class RideActivity : Activity() {
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             volumeLongPress = true
-            applyGesture(Gesture.HOLD)
+            openMenu()
             return true
         }
         return super.onKeyLongPress(keyCode, event)
+    }
+
+    private fun vibrate() {
+        val vm = getSystemService(android.os.VibratorManager::class.java) ?: return
+        vm.defaultVibrator.vibrate(android.os.VibrationEffect.createOneShot(60, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+
+    companion object {
+        private const val UNLOCK_MS = 1500L
+        private const val AUTO_LOCK_MS = 30_000L
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {

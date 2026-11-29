@@ -68,6 +68,12 @@
             android:parentActivityName=".MainActivity" />
 
         <activity
+            android:name=".FieldsActivity"
+            android:exported="false"
+            android:label="Champs de l’écran"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
             android:name=".RideActivity"
             android:exported="false"
             android:launchMode="singleTask"

@@ -25,6 +25,10 @@ class RideView(context: Context, private val settings: Settings) : View(context)
     var touchLocked = false
         set(v) { field = v; invalidate() }
 
+    /** Hauteur réservée en bas pour la barre de boutons (tactile déverrouillé). */
+    var bottomInset = 0f
+        set(v) { field = v; invalidate() }
+
     private val amber = Color.rgb(0xFF, 0x8A, 0x1F)
     private val amberDim = Color.rgb(0x9A, 0x52, 0x0F)
     private val amberFaint = Color.rgb(0x4A, 0x28, 0x08)
@@ -64,7 +68,10 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         val left = pad
         val right = width - pad - radarW - (if (hasRadar) dp(8f) else 0f)
         var top = pad
-        val bottom = height - pad
+        // Bas : légende des gestes, ou place pour la barre de boutons.
+        val hintH = dp(26f)
+        val bottom = height - pad - hintH - bottomInset
+        drawHint(canvas, left, width - pad, height - pad - bottomInset)
 
         // Barre d'état.
         val statusH = dp(22f)
@@ -84,75 +91,40 @@ class RideView(context: Context, private val settings: Settings) : View(context)
             contentBottom = mapTop - dp(12f)
         }
 
-        val tiles = buildTiles(kinds)
-        val hero = tiles.first()
-        val footer = listOf(durationTile(), distanceTile())
-        val grid = tiles.drop(1)
+        val tiles = visibleFields(settings).map { tileFor(it) }
+        if (tiles.isEmpty()) return
 
-        val avail = contentBottom - top
-        val heroH = avail * (if (mapShown) 0.30f else 0.24f)
-        drawTile(canvas, hero, left, top, right - left, heroH, hero = true)
-        top += heroH + dp(8f)
-
-        val footerH = avail * (if (mapShown) 0.20f else 0.14f)
-        val rows = (grid.size + 1) / 2
-        val gridH = contentBottom - footerH - dp(12f) - top
-        if (rows > 0) {
-            val rowH = gridH / rows
-            val colW = (right - left - dp(12f)) / 2
-            grid.forEachIndexed { i, t ->
-                val x = left + (i % 2) * (colW + dp(12f))
-                val y = top + (i / 2) * rowH
-                drawTile(canvas, t, x, y, colW, rowH, hero = false)
-            }
-        }
-
-        // Pied : durée et distance, sous un filet.
-        val fy = contentBottom - footerH
-        canvas.drawLine(left, fy - dp(6f), right, fy - dp(6f), linePaint)
+        // Tous les champs ont la même taille, sur deux colonnes. Taille de référence réduite
+        // seulement si tout ne tient pas ; le reste de l'écran reste noir.
+        val rows = (tiles.size + 1) / 2
+        val gap = dp(12f)
+        val wantRow = dp(108f)
+        val scale = ((contentBottom - top) / (rows * wantRow + gap * (rows - 1))).coerceAtMost(1f)
+        val rowH = wantRow * scale
         val colW = (right - left - dp(12f)) / 2
-        drawTile(canvas, footer[0], left, fy, colW, footerH, hero = false)
-        drawTile(canvas, footer[1], left + colW + dp(12f), fy, colW, footerH, hero = false)
+        tiles.forEachIndexed { i, t ->
+            val x = left + (i % 2) * (colW + dp(12f))
+            val y = top + (i / 2) * (rowH + gap)
+            drawTile(canvas, t, x, y, colW, rowH, hero = false)
+            if (i % 2 == 0 && i / 2 > 0) canvas.drawLine(left, y - gap / 2, right, y - gap / 2, linePaint)
+        }
 
         if (hasRadar) drawRadar(canvas, width - pad - radarW, pad + statusH + dp(10f), radarW, bottom)
     }
 
-    private fun buildTiles(kinds: Set<String>): List<Tile> {
-        val hasPower = Kinds.POWER in kinds || Hub.power.value != null
-        val hasHeart = Kinds.HEART in kinds || Hub.heartRate.value != null
-        val hasCadence = hasPower || Kinds.CSC in kinds || Hub.cadence.value != null
-
-        val speedTile = Tile(
-            "VITESSE", fmt(Hub.currentSpeed(), 1), "km/h",
-            Hub.averageSpeed()?.let { "moy ${fmt(it, 1)}" },
-        )
-        val tiles = mutableListOf<Tile>()
-        if (hasPower) {
-            val p3 = if (Hub.power.fresh) Hub.power.rolling(3000) else null
-            tiles += Tile("PUISSANCE 3 S", fmt(p3, 0), "W", Hub.power.average()?.let { "moy ${fmt(it, 0)}" })
-            tiles += speedTile
-        } else {
-            tiles += speedTile
-        }
-        if (hasCadence) {
-            tiles += Tile("CADENCE", fmt(if (Hub.cadence.fresh) Hub.cadence.value else null, 0), "tr/min",
-                Hub.cadence.average()?.let { "moy ${fmt(it, 0)}" })
-        }
-        if (hasHeart) {
-            tiles += Tile("CARDIO", fmt(if (Hub.heartRate.fresh) Hub.heartRate.value else null, 0), "bpm",
-                Hub.heartRate.average()?.let { "moy ${fmt(it, 0)}" })
-        }
-        tiles += Tile("DÉNIVELÉ +", fmt(Hub.elevationGainM, 0), "m")
-        tiles += Tile("HEURE", clock.format(Date()), "")
-        return tiles
+    private fun tileFor(f: Field): Tile = when (f) {
+        Field.POWER -> Tile("PUISSANCE 3 S", fmt(if (Hub.power.fresh) Hub.power.rolling(3000) else null, 0), "W",
+            Hub.power.average()?.let { "moy ${fmt(it, 0)}" })
+        Field.SPEED -> Tile("VITESSE", fmt(Hub.currentSpeed(), 1), "km/h", Hub.averageSpeed()?.let { "moy ${fmt(it, 1)}" })
+        Field.CADENCE -> Tile("CADENCE", fmt(if (Hub.cadence.fresh) Hub.cadence.value else null, 0), "tr/min",
+            Hub.cadence.average()?.let { "moy ${fmt(it, 0)}" })
+        Field.HEART -> Tile("CARDIO", fmt(if (Hub.heartRate.fresh) Hub.heartRate.value else null, 0), "bpm",
+            Hub.heartRate.average()?.let { "moy ${fmt(it, 0)}" })
+        Field.ELEVATION -> Tile("DÉNIVELÉ +", fmt(Hub.elevationGainM, 0), "m")
+        Field.DURATION -> Tile("DURÉE", hms(Hub.elapsedMs()), "", if (Hub.movingMs > 0) "mvt ${hms(Hub.movingMs)}" else null)
+        Field.DISTANCE -> Tile("DISTANCE", fmt(Hub.distanceM / 1000.0, if (Hub.distanceM < 100_000) 2 else 1), "km")
+        Field.CLOCK -> Tile("HEURE", clock.format(Date()), "")
     }
-
-    private fun durationTile(): Tile {
-        val moving = Hub.movingMs
-        return Tile("DURÉE", hms(Hub.elapsedMs()), "", if (moving > 0) "mvt ${hms(moving)}" else null)
-    }
-
-    private fun distanceTile() = Tile("DISTANCE", fmt(Hub.distanceM / 1000.0, if (Hub.distanceM < 100_000) 2 else 1), "km")
 
     private fun drawTile(c: Canvas, t: Tile, x: Float, y: Float, w: Float, h: Float, hero: Boolean) {
         val labelSize = if (hero) dp(13f) else dp(11f)
@@ -195,8 +167,15 @@ class RideView(context: Context, private val settings: Settings) : View(context)
     private fun drawStatus(c: Canvas, left: Float, right: Float, top: Float, h: Float, kinds: Set<String>) {
         labelPaint.textSize = dp(12f)
         val y = top + h * 0.75f
+        val level = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        val rightText = clock.format(Date()) + if (level >= 0) "  $level %" else ""
+        labelPaint.textAlign = Paint.Align.RIGHT
+        c.drawText(rightText, right, y, labelPaint)
+        labelPaint.textAlign = Paint.Align.LEFT
+        val limit = right - labelPaint.measureText(rightText) - dp(12f)
         var x = left
         fun item(text: String, ok: Boolean) {
+            if (x + dp(10f) + labelPaint.measureText(text) > limit) return
             dotPaint.color = if (ok) amber else amberFaint
             c.drawCircle(x + dp(3f), y - dp(4f), dp(3f), dotPaint)
             x += dp(10f)
@@ -205,20 +184,31 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         }
         val gps = when {
             !Hub.gpsEnabled -> "GPS OFF"
-            Hub.gpsFresh -> "GPS ${Hub.satsUsed} SAT ±${Hub.gpsAccuracyM.toInt()} M"
+            Hub.gpsFresh -> "GPS ±${Hub.gpsAccuracyM.toInt()} M"
             else -> "GPS ${Hub.satsUsed}/${Hub.satsVisible}…"
         }
         item(gps, Hub.gpsFresh)
         if (Kinds.POWER in kinds) item("PWR", Hub.power.fresh)
         if (Kinds.HEART in kinds) item("FC", Hub.heartRate.fresh)
         if (Kinds.RADAR in kinds) item("RADAR", Hub.radarConnected)
-        if (touchLocked) item("VERROU", true)
+    }
 
-        val level = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-        val rightText = clock.format(Date()) + if (level >= 0) " · $level %" else ""
-        labelPaint.textAlign = Paint.Align.RIGHT
-        c.drawText(rightText, right, y, labelPaint)
+    /** Légende permanente des gestes, en bas de l'écran. */
+    private fun drawHint(c: Canvas, left: Float, right: Float, baseline: Float) {
+        labelPaint.textSize = dp(12f)
+        labelPaint.letterSpacing = 0.04f
+        val text = if (touchLocked) {
+            "APPUI LONG ÉCRAN : DÉVERROUILLER  ·  MAIN : 1× CARTE  2× ÉCO  POSÉE MENU"
+        } else {
+            "TACTILE ACTIF  ·  REVERROUILLAGE AUTO APRÈS 30 S"
+        }
+        labelPaint.textAlign = Paint.Align.CENTER
+        val maxW = right - left
+        val w = labelPaint.measureText(text)
+        if (w > maxW) labelPaint.textSize *= maxW / w
+        c.drawText(text, (left + right) / 2, baseline, labelPaint)
         labelPaint.textAlign = Paint.Align.LEFT
+        labelPaint.letterSpacing = 0.12f
     }
 
     /** Bandeau radar vertical : le vélo en bas, 150 m en haut, un point par véhicule. */

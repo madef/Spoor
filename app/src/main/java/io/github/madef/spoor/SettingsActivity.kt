@@ -22,14 +22,14 @@ class SettingsActivity : Activity() {
         settings = Settings(this)
         val root = column()
 
-        root.add(title("Écran de sortie"))
+        root.add(section("ÉCRAN DE SORTIE"))
         root.add(check("Plein écran (masquer les barres système)", settings.fullscreen) { settings.fullscreen = it })
-        root.add(check("Verrouiller le tactile au démarrage", settings.lockAtStart) { settings.lockAtStart = it })
+        root.add(check("Verrouiller le tactile au démarrage et après 30 s sans toucher (appui long sur l'écran pour déverrouiller)", settings.lockAtStart) { settings.lockAtStart = it })
         root.add(numberField("Retour en éco après un réveil (s, 0 = jamais)", settings.ecoReturnS, allowZero = true) {
             settings.ecoReturnS = it
         })
 
-        root.add(title("Gestes du capteur de proximité"))
+        root.add(section("GESTES DU CAPTEUR DE PROXIMITÉ"))
         root.add(text("Passage simple : la main passe devant le capteur moins longtemps que la durée max d'un passage. " +
             "Double passage : un second passage dans le délai. Main posée : la main reste devant au moins la durée indiquée.", 14f))
         root.add(numberField("Durée max d'un passage (ms)", settings.maxPassMs) { settings.maxPassMs = it })
@@ -37,19 +37,19 @@ class SettingsActivity : Activity() {
         root.add(numberField("Durée main posée (ms)", settings.holdMs) { settings.holdMs = it })
         root.add(check("Rallumer l'écran sur un geste quand il est éteint", settings.wakeOnGesture) { settings.wakeOnGesture = it })
 
-        root.add(title("Capteur de vitesse"))
+        root.add(section("CAPTEUR DE VITESSE"))
         root.add(numberField("Circonférence de roue (mm)", settings.wheelMm.toLong()) { settings.wheelMm = it.toInt() })
 
-        root.add(title("Autorisations Android"))
+        root.add(section("AUTORISATIONS ANDROID"))
         if (Build.VERSION.SDK_INT >= 34) {
-            root.add(button("Notifications plein écran (réveil de l'écran)") {
+            root.add(listItem("Notifications plein écran (réveil de l'écran)") {
                 startActivity(Intent(AndroidSettings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).setData(Uri.parse("package:$packageName")))
             })
         }
-        root.add(button("Optimisation de batterie") {
+        root.add(listItem("Optimisation de batterie") {
             startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         })
-        root.add(button("Réglages Android de l'appli") {
+        root.add(listItem("Réglages Android de l'appli") {
             startActivity(Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$packageName")))
         })
 

@@ -14,7 +14,7 @@ import android.os.Looper
  * vitesse, distance, temps en mouvement, dénivelé positif.
  */
 @SuppressLint("MissingPermission")
-class GpsTracker(context: Context) : LocationListener {
+class GpsTracker(context: Context, private val onFix: (Location) -> Unit = {}) : LocationListener {
     private val lm = context.getSystemService(LocationManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private var last: Location? = null
@@ -70,6 +70,7 @@ class GpsTracker(context: Context) : LocationListener {
             }
             last = loc
             if (loc.hasAltitude()) updateElevation(loc.altitude)
+            onFix(loc)
         }
         Hub.notifyData()
     }

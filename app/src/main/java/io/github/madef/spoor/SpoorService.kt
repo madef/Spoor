@@ -31,6 +31,7 @@ class SpoorService : Service(), SensorEventListener {
     private lateinit var settings: Settings
     private lateinit var ble: BleSensors
     private lateinit var gps: GpsTracker
+    private lateinit var recorder: GpxRecorder
     private lateinit var gestures: ProximityGestures
     private var sensorManager: SensorManager? = null
     private var proximity: Sensor? = null
@@ -84,7 +85,12 @@ class SpoorService : Service(), SensorEventListener {
         ble = BleSensors(this, settings)
         ble.sync()
 
-        gps = GpsTracker(this)
+        recorder = GpxRecorder(this).also { r ->
+            try { r.start() } catch (e: Exception) { Hub.log("Enregistrement GPX impossible : ${e.message}") }
+        }
+        gps = GpsTracker(this) { loc ->
+            try { recorder.add(loc) } catch (_: Exception) {}
+        }
         if (hasLocation()) gps.start() else Hub.log("Localisation non autorisée : pas de GPS")
     }
 
@@ -108,6 +114,15 @@ class SpoorService : Service(), SensorEventListener {
         if (::gestures.isInitialized) gestures.cancel()
         if (::ble.isInitialized) ble.closeAll()
         if (::gps.isInitialized) gps.stop()
+        if (::recorder.isInitialized) {
+            Hub.lastRide = try {
+                recorder.finish()?.let { "Sortie enregistrée : $it (${recorder.points} points)" }
+                    ?: "Sortie terminée, aucun point GPS enregistré"
+            } catch (e: Exception) {
+                "Sortie terminée, enregistrement impossible : ${e.message}"
+            }
+            Hub.log(Hub.lastRide ?: "")
+        }
         cpuLock?.let { if (it.isHeld) it.release() }
         Hub.log("Service arrêté")
         super.onDestroy()

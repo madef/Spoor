@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Écrans de configuration : style Android classique. -->
-    <style name="Spoor.Config" parent="@android:style/Theme.Material.Light.DarkActionBar" />
+    <style name="Spoor.Config" parent="@android:style/Theme.DeviceDefault.DayNight" />
 
     <!-- Écran de sortie : noir pur pour l'OLED, sans barre de titre. -->
     <style name="Spoor.Ride" parent="@android:style/Theme.Material.NoActionBar">

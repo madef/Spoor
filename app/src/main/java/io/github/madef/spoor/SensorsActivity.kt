@@ -61,10 +61,10 @@ class SensorsActivity : Activity() {
         root.add(text("Réveillez le capteur (pédalez, mouillez la ceinture, allumez le radar) puis lancez la recherche. " +
             "Un capteur ne peut souvent être connecté qu'à un seul appareil : déconnectez-le du Karoo si besoin.", 14f))
 
-        root.add(title("Capteurs enregistrés"))
+        root.add(section("CAPTEURS ENREGISTRÉS"))
         savedList = root.add(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }) as LinearLayout
 
-        root.add(title("Recherche"))
+        root.add(section("RECHERCHE"))
         scanButton = root.add(button("Rechercher les capteurs") { toggleScan() }) as Button
         showAll = root.add(CheckBox(this).apply {
             text = "Afficher aussi les appareils non reconnus"

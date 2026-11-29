@@ -47,6 +47,8 @@ class Metric {
     @Synchronized
     fun average(): Double? = if (count == 0) null else sum / count
 
+    fun activeWithin(ms: Long): Boolean = value != null && SystemClock.elapsedRealtime() - at < ms
+
     /** Vrai si la valeur date de moins de 5 s. */
     val fresh: Boolean get() = value != null && SystemClock.elapsedRealtime() - at < 5000
 
@@ -98,6 +100,9 @@ object Hub {
     @Volatile var lastGesture: String = "aucun"
 
     @Volatile var serviceRunning = false
+
+    /** Résumé de la dernière sortie terminée (fichier GPX). */
+    @Volatile var lastRide: String? = null
 
     /** Moment où le service a rallumé l'écran sur un geste (horloge elapsedRealtime). */
     @Volatile var wokeAt = 0L

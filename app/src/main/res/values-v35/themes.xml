@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Android 15 impose le bord à bord : le contenu passait sous la barre de titre. -->
-    <style name="Spoor.Config" parent="@android:style/Theme.Material.Light.DarkActionBar">
+    <style name="Spoor.Config" parent="@android:style/Theme.DeviceDefault.DayNight">
         <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
     </style>
 
