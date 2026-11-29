@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icône « S en relief » : la trace en S doublée de deux lignes de niveau.
+     Grille d'icône adaptative 108 x 108, dessin dans la zone de sécurité (cercle de 66). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="-5" android:translateY="2">
+        <path
+            android:pathData="M38,71 C42,78 66,77 68,65 C70,52 38,52 40,41 C42,30 66,31 70,37"
+            android:strokeColor="#FFFF8A1E"
+            android:strokeAlpha="0.38"
+            android:strokeWidth="1.8"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+    <group android:translateX="5" android:translateY="-2">
+        <path
+            android:pathData="M38,71 C42,78 66,77 68,65 C70,52 38,52 40,41 C42,30 66,31 70,37"
+            android:strokeColor="#FFFF8A1E"
+            android:strokeAlpha="0.38"
+            android:strokeWidth="1.8"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+    <path
+        android:pathData="M38,71 C42,78 66,77 68,65 C70,52 38,52 40,41 C42,30 66,31 70,37"
+        android:strokeColor="#FFFF8A1E"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- position actuelle -->
+    <path
+        android:fillColor="#FFFF8A1E"
+        android:pathData="M66.4,37a3.6,3.6 0,1 0,7.2 0a3.6,3.6 0,1 0,-7.2 0z" />
+    <!-- départ : anneau évidé -->
+    <path
+        android:fillColor="#FF000000"
+        android:strokeColor="#FFFF8A1E"
+        android:strokeWidth="2.2"
+        android:pathData="M35,71a3,3 0,1 0,6 0a3,3 0,1 0,-6 0z" />
+</vector>
