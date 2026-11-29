@@ -34,6 +34,7 @@ class SpoorService : Service(), SensorEventListener {
     private var sensorManager: SensorManager? = null
     private var proximity: Sensor? = null
     private var cpuLock: PowerManager.WakeLock? = null
+    private var lastNear = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -106,8 +107,10 @@ class SpoorService : Service(), SensorEventListener {
         val p = proximity ?: return
         val value = event.values[0]
         val isNear = value < p.maximumRange
+        val changed = isNear != lastNear
+        lastNear = isNear
         val duration = gestures.onSample(isNear) ?: run {
-            if (isNear) Hub.log("proche ($value)")
+            if (isNear && changed) Hub.log("proche ($value)")
             return
         }
         Hub.log("loin ($value) après $duration ms")
@@ -117,6 +120,8 @@ class SpoorService : Service(), SensorEventListener {
 
     private fun onGesture(g: Gesture, detail: String) {
         vibrate(g)
+        Hub.lastGesture = "${g.label} à ${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE).format(java.util.Date())}"
+        Hub.notifyData()
         val pm = getSystemService(PowerManager::class.java)
         val screenOn = pm.isInteractive
         Hub.log("GESTE : ${g.label} ($detail)${if (screenOn) "" else ", écran éteint"}")

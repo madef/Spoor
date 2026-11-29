@@ -35,6 +35,7 @@ class RideTestActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var data: TextView
+    private lateinit var gestureBanner: TextView
     private lateinit var devices: TextView
     private lateinit var log: TextView
     private lateinit var mapPanel: TextView
@@ -63,6 +64,11 @@ class RideTestActivity : Activity() {
         setTurnScreenOn(true)
 
         val content = column()
+        gestureBanner = content.add(text("", 20f, true).apply {
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(40, 90, 160))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }) as TextView
         data = content.add(text("", 22f, true)) as TextView
         content.add(text(
             "Passage simple : carte (ou sortie de l'éco)\n" +
@@ -253,6 +259,7 @@ class RideTestActivity : Activity() {
     }
 
     private fun render() {
+        gestureBanner.text = "Dernier geste : ${Hub.lastGesture}"
         val radarFresh = Hub.radarSummary != null && SystemClock.elapsedRealtime() - Hub.radarAt < 5000
         data.text = listOf(
             "Puissance  ${formatMetric(Hub.power, "W")}",

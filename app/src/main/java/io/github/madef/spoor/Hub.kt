@@ -55,6 +55,8 @@ object Hub {
 
     @Volatile var radarSummary: String? = null
     @Volatile var radarAt: Long = 0
+    @Volatile var radarVehicles = 0
+    @Volatile var lastGesture: String = "aucun"
 
     @Volatile var serviceRunning = false
 
@@ -97,5 +99,6 @@ object Hub {
     fun resetSession() {
         power.reset(); cadence.reset(); heartRate.reset(); speed.reset()
         radarSummary = null
+        radarVehicles = 0
     }
 }
