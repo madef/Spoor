@@ -3,6 +3,10 @@ name: APK de test
 on:
   push:
     branches: [main]
+    # La documentation seule ne recompile pas l'APK (pas de mise à jour proposée pour rien).
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -34,6 +38,20 @@ jobs:
           name: spoor-test-apk
           path: spoor-test.apk
 
+      - name: Texte de la release
+        run: |
+          cat > release-notes.md <<EOF
+          Version de test de **Spoor**, compteur GPS vélo libre pour Android (build ${GITHUB_RUN_NUMBER}, commit ${GITHUB_SHA}).
+
+          **Installer** : sur le téléphone (Android 12 ou plus), téléchargez \`spoor-test.apk\` ci-dessous, ouvrez-le et autorisez l'installation depuis le navigateur. Les versions suivantes s'installent par-dessus, et Spoor propose lui-même les mises à jour au lancement.
+
+          Version d'essai : la plupart des fonctions n'ont pas encore été validées sur le terrain. Voir le [README](https://github.com/madef/spoor/blob/main/README.fr.md) pour ce qui est fait et testé.
+
+          ---
+
+          Test build of **Spoor**, an open source GPS bike computer for Android. Download \`spoor-test.apk\` on the phone (Android 12+) and open it; later builds install over it and Spoor offers updates itself. Early test version, see the [README](https://github.com/madef/spoor#readme).
+          EOF
+
       - name: Publier la release « test »
         env:
           GH_TOKEN: ${{ github.token }}
@@ -43,4 +61,4 @@ jobs:
             --target "${GITHUB_SHA}" \
             --latest \
             --title "Version de test, build ${GITHUB_RUN_NUMBER}" \
-            --notes "APK de test compilé automatiquement depuis le commit ${GITHUB_SHA}. Téléchargez spoor-test.apk sur le téléphone et installez-le."
+            --notes-file release-notes.md

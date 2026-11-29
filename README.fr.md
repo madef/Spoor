@@ -1,0 +1,136 @@
+# Spoor
+
+**Spoor** est un compteur GPS vélo libre et sans but lucratif pour téléphone Android (Fairphone, Pixel…). Il est écrit en Kotlin natif, lit directement les capteurs Bluetooth LE et se passe des services Google. L'écran de sortie est orange sur noir pur, pensé pour l'OLED et les longues sorties (80 km et plus, 5 h et plus, par temps froid).
+
+*Spoor* signifie « trace, piste » en néerlandais (prononcé « spôr »).
+
+🇬🇧 [Read in English](README.md)
+
+> **Version de test.** Spoor est développé et essayé par un seul cycliste. Il enregistre les sorties, affiche les données et dialogue avec les capteurs, mais la plupart des fonctions n'ont pas encore été validées sur le terrain. Attendez-vous à des imperfections et à des réglages qui changent d'un build à l'autre.
+
+## Ce qui existe aujourd'hui
+
+| Fonction | État |
+|---|---|
+| Gestes du capteur de proximité (passage simple, main posée), verrouillage du tactile | Testé sur téléphone |
+| Écran de sortie, GPS, enregistrement GPX, champs configurables | Fait, premier essai dehors à venir |
+| Pause automatique, relevé batterie, vent et température, puissance estimée, baromètre | Fait, pas encore validé |
+| Connexion Strava (vélos, poids, envoi automatique) | Fait, pas encore validé |
+| Radar Garmin Varia | Appairage et affichage faits ; décodage des données supposé, à vérifier sur le vrai radar |
+| Navigation étape par étape et cartes hors ligne | En cours sur une branche séparée (voir plus bas) |
+
+### Écran de sortie
+
+- Une seule page, orange sur noir. Chaque donnée est une tuile de même taille ; vous choisissez lesquelles s'affichent et dans quel ordre (**Champs de l'écran**). Chaque champ peut être *toujours affiché*, *affiché si le capteur émet* ou *masqué*.
+- Champs : puissance (3 s et moyenne), vitesse (et moyenne), cadence (et moyenne), cardio (et moyenne), dénivelé positif, temps en mouvement (et durée totale), distance, heure, vent (sens par rapport à vous, réel et ressenti), température extérieure.
+- Barre d'état : précision GPS ou satellites, pause, capteurs, radar.
+- Bandeau radar vertical à droite quand un Varia est connecté (le vélo en bas, 150 m en haut, un point par véhicule).
+- Une zone carte s'affiche à la demande. Elle est vide dans cette version (« carte : bientôt »).
+- **Mode éco** : écran entièrement noir, puis Android éteint l'écran. Après un réveil, Spoor repasse en éco au bout de 10 s (réglable, 0 = jamais).
+
+### Commandes sans toucher l'écran
+
+Le capteur de proximité (en haut de l'écran) est lu par un service au premier plan, y compris écran éteint :
+
+| Geste | Écran de sortie | En éco ou écran éteint |
+|---|---|---|
+| Passage simple de la main | Affiche ou masque la zone carte | Réveil |
+| Double passage | Mode éco | Réveil avec la zone carte |
+| Main posée (≥ 1,2 s) | Menu de la sortie | Menu de la sortie |
+
+- Le téléphone vibre à chaque geste. Les durées se règlent dans **Réglages**. Lors du premier essai, le double passage apparaissait dans le journal sans effet perceptible ; son réglage peut encore changer.
+- **Verrouillage du tactile** : par défaut, l'écran ignore les touches au démarrage et se reverrouille après 30 s sans toucher. Un appui long de 1,5 s sur l'écran le déverrouille et fait apparaître une barre de boutons (Verrouiller, Carte, Éco, Menu). Les gestes système (accueil, notifications) restent actifs : une appli classique ne peut pas les bloquer.
+- **Appui long sur volume bas** : ouvre le menu de la sortie (terminer, champs de l'écran, réglages, capteurs, accueil sans arrêter la sortie).
+- Écran éteint, un geste rallume l'écran et affiche Spoor par-dessus le verrouillage (sur Android 14 et plus, autoriser les « notifications plein écran » dans **Réglages → Autorisations Android**).
+
+### Capteurs (Bluetooth LE uniquement, pas d'ANT+)
+
+- Écran **Capteurs** : recherche, ajout, retrait. Profils standard : puissance (0x1818 : puissance et cadence, ex. Favero Assioma), cardio (0x180D), vitesse et cadence (0x1816).
+- Radar Garmin Varia par son service propriétaire. Spoor demande d'abord l'appairage Bluetooth, que le radar exige. Chaque nouveau véhicule déclenche une vibration.
+- Sans capteur de puissance, Spoor affiche une **puissance estimée** à partir de la vitesse, de la pente, du vent, de la température, de l'altitude et du poids du cycliste et du vélo. C'est une estimation (±15 à 25 %).
+- Le baromètre du téléphone, s'il existe, donne une altitude plus stable pour la pente et le dénivelé.
+
+### Vélos et cycliste
+
+- **Vélos et cycliste** : poids du cycliste équipé et liste des vélos (nom, type route / gravel / VTT / ville, poids, capteurs montés dessus).
+- Spoor prend le premier vélo dont un capteur émet ; sinon le premier vélo sans capteur associé (le vélo par défaut). Le type règle l'aérodynamisme et le roulement pour la puissance estimée.
+- La taille des pneus (choisie dans une liste) n'apparaît que si vous avez un capteur de vitesse.
+
+### Enregistrement
+
+- GPS à 1 Hz par la puce GNSS (`LocationManager`, sans services Google) : vitesse, distance, temps en mouvement, dénivelé positif (compté seulement en roulant).
+- **Pause automatique** sous 3 km/h pendant 5 s (désactivable) : moyennes et temps en mouvement hors pauses.
+- À la fin de la sortie, la trace est enregistrée en **GPX** dans `Téléchargements/Spoor/spoor-AAAA-MM-JJ-HHMM.gpx`, un point par seconde, avec puissance, cardio et cadence dans les extensions lues par Strava et Komoot.
+- Un **relevé batterie** est enregistré à côté (`…-batterie.csv`, une ligne toutes les 30 s : pourcentage, courant, tension, température, état de l'écran et du GPS), avec un résumé sur l'accueil (% par heure, autonomie estimée).
+
+### Météo
+
+Le vent et la température viennent d'[Open-Meteo](https://open-meteo.com/) (gratuit, sans clé), rafraîchis toutes les 10 minutes à partir de la position arrondie à environ 1 km. Il faut du réseau, et ils ne sont demandés que si le champ vent ou température est affiché. Le capteur de température du téléphone est utilisé à la place s'il en a un (rare).
+
+### Strava
+
+Facultatif. Spoor peut importer vos vélos et votre poids, et envoyer chaque sortie automatiquement. Chaque utilisateur crée sa propre application API Strava ; l'identifiant et le secret restent sur le téléphone et ne sont jamais dans ce dépôt.
+
+1. Sur strava.com, ouvrir **Paramètres → Mon application API** (<https://www.strava.com/settings/api>).
+2. Remplir : nom `Spoor`, catégorie `Training`, site `https://github.com/madef/Spoor`, et **Domaine du rappel d'autorisation** : `localhost`.
+3. Dans Spoor, ouvrir **Strava**, coller l'**ID client** et le **Secret client**, puis **Se connecter à Strava** et accepter dans le navigateur.
+4. Spoor importe alors vos vélos et votre poids. L'option **Envoyer automatiquement chaque sortie à Strava** est cochée par défaut.
+
+L'envoi transmet le fichier GPX en fin de sortie. Strava le traite ensuite de son côté pendant quelques minutes.
+
+## Installer
+
+Chaque push sur `main` compile l'APK avec GitHub Actions et le publie dans la release **test** :
+<https://github.com/madef/spoor/releases/tag/test>
+
+1. Sur le téléphone, ouvrir ce lien et télécharger `spoor-test.apk`.
+2. Ouvrir le fichier. Android demande d'autoriser l'installation depuis le navigateur (« sources inconnues ») : accepter.
+3. Lancer Spoor et accorder Bluetooth, localisation et notifications.
+
+Prérequis : Android 12 ou plus récent (minSdk 31), Bluetooth LE. GPS, capteur de proximité et baromètre sont utilisés s'ils existent.
+
+**Mises à jour** : au lancement (jamais pendant une sortie), Spoor lit le numéro de build publié dans la release test (`version.txt`) et propose d'installer la nouvelle version. On peut aussi vérifier depuis **Mise à jour** sur l'accueil. Tous les builds de test sont signés avec une clé de test commune (`app/debug.keystore`) : une nouvelle version s'installe par-dessus la précédente sans désinstaller. Cette clé ne doit jamais servir pour une version publique.
+
+**Diagnostic** : valeurs brutes des capteurs, journal des gestes, et bouton **Tester le réseau** qui vérifie l'accès DNS et HTTP à GitHub et Open-Meteo.
+
+L'interface de l'appli est en français pour l'instant.
+
+## Navigation (en cours, appli séparée)
+
+La navigation étape par étape est développée sur la branche `claude/project-thread-3lajkq` et **ne fait pas encore partie de l'appli principale**. Cette branche compile une appli distincte, **Spoor Nav** (`io.github.madef.spoor.nav`), publiée dans la préversion **nav** : <https://github.com/madef/spoor/releases/tag/nav>. Elle s'installe à côté de Spoor sans la remplacer.
+
+Ce qu'elle essaie :
+
+- Import d'itinéraires depuis un fichier GPX ou depuis vos itinéraires Strava. Komoot n'a pas d'API publique : exporter le tour en GPX dans Komoot, puis importer le fichier.
+- Virages déduits de la forme du tracé (changement de direction de plus de 35°, sans noms de rue), alerte 150 m avant chaque virage, alerte hors tracé, sens inverse.
+- Cartes hors ligne téléchargées par région ou pays (Mapsforge, données OpenStreetMap de download.mapsforge.org) au thème orange sur noir, avec le tracé sur la carte.
+- Une simulation (un cycliste virtuel à 25 km/h) pour vérifier les annonces ; les sorties simulées ne sont pas envoyées à Strava.
+
+Rien de cela n'a encore été essayé dehors, et le téléchargement des cartes n'a pas pu être testé depuis l'environnement de compilation.
+
+## Compiler soi-même
+
+```
+./gradlew assembleDebug
+```
+
+Il faut le SDK Android (compileSdk 35) et Java 17. L'APK sort dans `app/build/outputs/apk/debug/`. Spoor Nav se compile sur sa branche avec `./gradlew assembleDebug -PspoorNav=true`.
+
+L'appli principale n'a aucune dépendance tierce : l'interface est construite en code (pas de layout XML) et l'écran de sortie est dessiné sur un `Canvas`.
+
+| Fichier | Rôle |
+|---|---|
+| `SpoorService.kt` | Service au premier plan : capteurs, GPS, proximité, enregistrement, pause automatique |
+| `RideActivity.kt`, `RideView.kt` | Écran de sortie, gestes, verrouillage du tactile, mode éco |
+| `BleSensors.kt` | Connexion et décodage Bluetooth LE (puissance, cardio, vitesse/cadence, radar) |
+| `ProximityGestures.kt` | Passage simple, double passage, main posée |
+| `GpsTracker.kt`, `GpxRecorder.kt` | GPS et fichier GPX |
+| `PowerEstimator.kt`, `Bikes.kt` | Puissance estimée, vélos |
+| `Wind.kt` | Vent et température Open-Meteo |
+| `Strava.kt` | OAuth Strava, vélos, envoi |
+| `BatteryLogger.kt` | Relevé batterie |
+| `Updater.kt` | Mise à jour automatique depuis la release test |
+
+## Licence
+
+Aucune licence n'a encore été choisie. Tant qu'il n'y en a pas, le code est visible mais pas formellement ouvert à la réutilisation.
