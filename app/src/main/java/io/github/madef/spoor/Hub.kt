@@ -30,8 +30,11 @@ class Metric {
     fun update(v: Double) {
         value = v
         at = SystemClock.elapsedRealtime()
-        sum += v
-        count++
+        // Les moyennes ignorent les pauses (zéros à l'arrêt).
+        if (!Hub.paused) {
+            sum += v
+            count++
+        }
         recent.addLast(at to v)
         while (recent.isNotEmpty() && at - recent.first().first > 10_000) recent.removeFirst()
     }
@@ -101,6 +104,9 @@ object Hub {
 
     @Volatile var serviceRunning = false
 
+    /** Pause automatique en cours (vitesse sous 3 km/h depuis plus de 5 s). */
+    @Volatile var paused = false
+
     /** Résumé de la dernière sortie terminée (fichier GPX). */
     @Volatile var lastRide: String? = null
 
@@ -150,5 +156,6 @@ object Hub {
         radarDistances = emptyList()
         sessionStart = SystemClock.elapsedRealtime()
         distanceM = 0.0; movingMs = 0; elevationGainM = 0.0
+        paused = false
     }
 }

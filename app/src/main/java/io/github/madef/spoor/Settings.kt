@@ -95,4 +95,9 @@ class Settings(context: Context) {
             return parsed + missing
         }
         set(v) = prefs.edit().putString("fields", v.joinToString(",") { "${it.field.name}:${it.visibility.name}" }).apply()
+
+    /** Pause automatique quand on s'arrête. */
+    var autoPause: Boolean
+        get() = prefs.getBoolean("autoPause", true)
+        set(v) = prefs.edit().putBoolean("autoPause", v).apply()
 }

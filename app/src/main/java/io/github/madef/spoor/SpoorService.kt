@@ -32,6 +32,24 @@ class SpoorService : Service(), SensorEventListener {
     private lateinit var ble: BleSensors
     private lateinit var gps: GpsTracker
     private lateinit var recorder: GpxRecorder
+    private var battery: BatteryLogger? = null
+    private var lastMovingAt = 0L
+
+    /** Pause automatique : vérifiée chaque seconde à partir de la vitesse (GPS ou capteur). */
+    private val pauseTicker = object : Runnable {
+        override fun run() {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val speed = Hub.currentSpeed()
+            if (speed != null && speed >= 3.0) lastMovingAt = now
+            val shouldPause = settings.autoPause && now - lastMovingAt > 5000
+            if (shouldPause != Hub.paused) {
+                Hub.paused = shouldPause
+                Hub.log(if (shouldPause) "Pause automatique" else "Reprise")
+                Hub.notifyData()
+            }
+            handler.postDelayed(this, 1000)
+        }
+    }
     private lateinit var gestures: ProximityGestures
     private var sensorManager: SensorManager? = null
     private var proximity: Sensor? = null
@@ -95,6 +113,11 @@ class SpoorService : Service(), SensorEventListener {
         recorder = GpxRecorder(this).also { r ->
             try { r.start() } catch (e: Exception) { Hub.log("Enregistrement GPX impossible : ${e.message}") }
         }
+        battery = BatteryLogger(this).also {
+            try { it.start() } catch (e: Exception) { Hub.log("Relevé batterie impossible : ${e.message}") }
+        }
+        handler.post(pauseTicker)
+
         gps = GpsTracker(this) { loc ->
             try { recorder.add(loc) } catch (_: Exception) {}
             Wind.onLocation(loc)
@@ -122,6 +145,8 @@ class SpoorService : Service(), SensorEventListener {
         if (::gestures.isInitialized) gestures.cancel()
         if (::ble.isInitialized) ble.closeAll()
         if (::gps.isInitialized) gps.stop()
+        handler.removeCallbacks(pauseTicker)
+        val batterySummary = try { battery?.finish() } catch (e: Exception) { "relevé batterie impossible : ${e.message}" }
         if (::recorder.isInitialized) {
             Hub.lastRide = try {
                 recorder.finish()?.let { "Sortie enregistrée : $it (${recorder.points} points)" }
@@ -129,6 +154,7 @@ class SpoorService : Service(), SensorEventListener {
             } catch (e: Exception) {
                 "Sortie terminée, enregistrement impossible : ${e.message}"
             }
+            if (batterySummary != null) Hub.lastRide = Hub.lastRide + "\n" + batterySummary
             Hub.log(Hub.lastRide ?: "")
         }
         cpuLock?.let { if (it.isHeld) it.release() }

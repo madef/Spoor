@@ -7,7 +7,7 @@ enum class Field(val label: String, val source: String) {
     CADENCE("Cadence (et moyenne)", "capteur de puissance ou de cadence"),
     HEART("Cardio (et moyenne)", "ceinture cardio"),
     ELEVATION("Dénivelé positif", "GPS"),
-    DURATION("Durée (et temps en mouvement)", "toujours disponible"),
+    DURATION("Temps en mouvement (et durée totale)", "toujours disponible"),
     DISTANCE("Distance", "GPS"),
     CLOCK("Heure", "toujours disponible"),
     WIND("Vent (sens par rapport à toi, réel et ressenti)", "Open-Meteo, réseau nécessaire"),

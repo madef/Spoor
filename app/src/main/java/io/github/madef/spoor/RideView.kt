@@ -124,7 +124,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         Field.HEART -> Tile("CARDIO", fmt(if (Hub.heartRate.fresh) Hub.heartRate.value else null, 0), "bpm",
             Hub.heartRate.average()?.let { "moy ${fmt(it, 0)}" })
         Field.ELEVATION -> Tile("DÉNIVELÉ +", fmt(Hub.elevationGainM, 0), "m")
-        Field.DURATION -> Tile("DURÉE", hms(Hub.elapsedMs()), "", if (Hub.movingMs > 0) "mvt ${hms(Hub.movingMs)}" else null)
+        Field.DURATION -> Tile(if (Hub.paused) "DURÉE · PAUSE" else "DURÉE", hms(Hub.movingMs), "", "total ${hms(Hub.elapsedMs())}")
         Field.DISTANCE -> Tile("DISTANCE", fmt(Hub.distanceM / 1000.0, if (Hub.distanceM < 100_000) 2 else 1), "km")
         Field.CLOCK -> Tile("HEURE", clock.format(Date()), "")
         Field.TEMPERATURE -> {
@@ -229,6 +229,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
             else -> "GPS ${Hub.satsUsed}/${Hub.satsVisible}…"
         }
         item(gps, Hub.gpsFresh)
+        if (Hub.paused) item("PAUSE", true)
         if (Kinds.POWER in kinds) item("PWR", Hub.power.fresh)
         if (Kinds.HEART in kinds) item("FC", Hub.heartRate.fresh)
         if (Kinds.RADAR in kinds) item("RADAR", Hub.radarConnected)

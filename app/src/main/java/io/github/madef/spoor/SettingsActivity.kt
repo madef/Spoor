@@ -25,6 +25,7 @@ class SettingsActivity : Activity() {
         root.add(section("ÉCRAN DE SORTIE"))
         root.add(check("Plein écran (masquer les barres système)", settings.fullscreen) { settings.fullscreen = it })
         root.add(check("Verrouiller le tactile au démarrage et après 30 s sans toucher (appui long sur l'écran pour déverrouiller)", settings.lockAtStart) { settings.lockAtStart = it })
+        root.add(check("Pause automatique à l'arrêt (moyennes et temps en mouvement hors pauses)", settings.autoPause) { settings.autoPause = it })
         root.add(numberField("Retour en éco après un réveil (s, 0 = jamais)", settings.ecoReturnS, allowZero = true) {
             settings.ecoReturnS = it
         })
