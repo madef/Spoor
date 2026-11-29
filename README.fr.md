@@ -133,4 +133,4 @@ L'appli principale n'a aucune dépendance tierce : l'interface est construite en
 
 ## Licence
 
-Aucune licence n'a encore été choisie. Tant qu'il n'y en a pas, le code est visible mais pas formellement ouvert à la réutilisation.
+Spoor est un logiciel libre, publié sous la [licence publique générale GNU v3.0](LICENSE) (GPL-3.0). Vous pouvez l'utiliser, l'étudier, le partager et le modifier ; les versions que vous distribuez doivent rester sous la même licence, avec leur code source.

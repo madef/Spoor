@@ -133,4 +133,4 @@ The main app has no third-party dependency: the interface is built in code (no X
 
 ## License
 
-No license has been chosen yet. Until one is added, the code is visible but not formally open for reuse.
+Spoor is free software, released under the [GNU General Public License v3.0](LICENSE) (GPL-3.0). You may use, study, share and modify it; versions you distribute must stay under the same license, with their source code.
