@@ -82,6 +82,13 @@ class SpoorService : Service(), SensorEventListener {
             Hub.log("Aucun capteur de proximité trouvé")
         }
 
+        // Température ambiante : rare sur les téléphones, utilisée si présente.
+        val temp = sm?.getDefaultSensor(Sensor.TYPE_AMBIENT_TEMPERATURE)
+        if (sm != null && temp != null) temp.let { t ->
+            sm.registerListener(this, t, SensorManager.SENSOR_DELAY_NORMAL)
+            Hub.log("Capteur de température : ${t.name}")
+        }
+
         ble = BleSensors(this, settings)
         ble.sync()
 
@@ -90,6 +97,7 @@ class SpoorService : Service(), SensorEventListener {
         }
         gps = GpsTracker(this) { loc ->
             try { recorder.add(loc) } catch (_: Exception) {}
+            Wind.onLocation(loc)
         }
         if (hasLocation()) gps.start() else Hub.log("Localisation non autorisée : pas de GPS")
     }
@@ -129,6 +137,10 @@ class SpoorService : Service(), SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent) {
+        if (event.sensor.type == Sensor.TYPE_AMBIENT_TEMPERATURE) {
+            Wind.sensorTemperatureC = event.values[0].toDouble()
+            return
+        }
         val p = proximity ?: return
         val value = event.values[0]
         val isNear = value < p.maximumRange

@@ -9,7 +9,9 @@ enum class Field(val label: String, val source: String) {
     ELEVATION("Dénivelé positif", "GPS"),
     DURATION("Durée (et temps en mouvement)", "toujours disponible"),
     DISTANCE("Distance", "GPS"),
-    CLOCK("Heure", "toujours disponible");
+    CLOCK("Heure", "toujours disponible"),
+    WIND("Vent (sens par rapport à toi, réel et ressenti)", "Open-Meteo, réseau nécessaire"),
+    TEMPERATURE("Température extérieure", "capteur du téléphone s'il existe, sinon Open-Meteo");
 
     /** Vrai si la source du champ a émis récemment (60 s). */
     fun active(): Boolean = when (this) {
@@ -19,6 +21,8 @@ enum class Field(val label: String, val source: String) {
         HEART -> Hub.heartRate.activeWithin(60_000)
         ELEVATION, DISTANCE -> Hub.gpsSpeed.activeWithin(60_000)
         DURATION, CLOCK -> true
+        WIND -> Wind.speedKmh != null
+        TEMPERATURE -> Wind.sensorTemperatureC != null || Wind.temperatureC != null
     }
 }
 
@@ -39,6 +43,8 @@ object FieldDefaults {
         FieldSetting(Field.ELEVATION, Visibility.ALWAYS),
         FieldSetting(Field.DURATION, Visibility.ALWAYS),
         FieldSetting(Field.DISTANCE, Visibility.ALWAYS),
+        FieldSetting(Field.WIND, Visibility.WHEN_ACTIVE),
+        FieldSetting(Field.TEMPERATURE, Visibility.WHEN_ACTIVE),
         FieldSetting(Field.CLOCK, Visibility.HIDDEN),
     )
 }

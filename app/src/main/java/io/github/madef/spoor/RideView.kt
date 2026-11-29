@@ -50,7 +50,10 @@ class RideView(context: Context, private val settings: Settings) : View(context)
     private val clock = SimpleDateFormat("HH:mm", Locale.FRANCE)
     private val battery = context.getSystemService(BatteryManager::class.java)
 
-    private class Tile(val label: String, val value: String, val unit: String, val sub: String? = null, val alert: Boolean = false)
+    private class Tile(
+        val label: String, val value: String, val unit: String, val sub: String? = null,
+        val alert: Boolean = false, val arrowDeg: Double? = null,
+    )
 
     private fun dp(v: Float) = v * resources.displayMetrics.density
 
@@ -124,6 +127,19 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         Field.DURATION -> Tile("DURÉE", hms(Hub.elapsedMs()), "", if (Hub.movingMs > 0) "mvt ${hms(Hub.movingMs)}" else null)
         Field.DISTANCE -> Tile("DISTANCE", fmt(Hub.distanceM / 1000.0, if (Hub.distanceM < 100_000) 2 else 1), "km")
         Field.CLOCK -> Tile("HEURE", clock.format(Date()), "")
+        Field.TEMPERATURE -> {
+            val sensor = Wind.sensorTemperatureC
+            Tile("TEMPÉRATURE", fmt(sensor ?: Wind.temperatureC, 0), "°C", if (sensor != null) "capteur" else "météo")
+        }
+        Field.WIND -> {
+            val side = Wind.sideLabel()
+            val head = Wind.headwind()
+            val apparent = Hub.currentSpeed()?.let { Wind.apparent(it) }
+            val parts = mutableListOf<String>()
+            if (side != null && head != null) parts += "$side ${fmt(kotlin.math.abs(head), 0)}"
+            if (apparent != null) parts += "ressenti ${fmt(apparent, 0)}"
+            Tile("VENT", fmt(Wind.speedKmh, 0), "km/h", parts.joinToString(" · ").ifEmpty { null }, arrowDeg = Wind.relativeDeg())
+        }
     }
 
     private fun drawTile(c: Canvas, t: Tile, x: Float, y: Float, w: Float, h: Float, hero: Boolean) {
@@ -140,7 +156,8 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         // Réduit si la valeur ne tient pas en largeur.
         val unitW = if (t.unit.isEmpty()) 0f else unitPaint.measureText(" " + t.unit)
         val subW = if (hero && t.sub != null) w * 0.28f else 0f
-        val maxW = w - unitW - subW
+        val arrowW = if (t.arrowDeg != null) h * 0.65f else 0f
+        val maxW = w - unitW - subW - arrowW
         val vw = valuePaint.measureText(t.value)
         if (vw > maxW && vw > 0) {
             valuePaint.textSize = size * maxW / vw
@@ -152,6 +169,8 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         val afterValue = x + valuePaint.measureText(t.value)
         if (t.unit.isNotEmpty()) c.drawText(" " + t.unit, afterValue, baseline, unitPaint)
 
+        t.arrowDeg?.let { drawWindArrow(c, x + w - h * 0.32f, y + h * 0.42f, h * 0.28f, it) }
+
         val sub = t.sub ?: return
         if (hero) {
             unitPaint.textSize = dp(26f)
@@ -162,6 +181,28 @@ class RideView(context: Context, private val settings: Settings) : View(context)
             unitPaint.textSize = (subH * 0.75f).coerceIn(dp(12f), dp(26f))
             c.drawText(sub, x, baseline + unitPaint.textSize * 1.15f, unitPaint)
         }
+    }
+
+    /**
+     * Flèche du vent vue du cycliste (haut = devant) : elle pointe là où va le vent,
+     * donc vers le bas quand il est de face.
+     */
+    private fun drawWindArrow(c: Canvas, cx: Float, cy: Float, r: Float, relDeg: Double) {
+        c.save()
+        c.rotate((relDeg + 180).toFloat(), cx, cy)
+        val p = android.graphics.Path().apply {
+            moveTo(cx, cy - r)
+            lineTo(cx + r * 0.55f, cy + r * 0.2f)
+            lineTo(cx + r * 0.18f, cy + r * 0.1f)
+            lineTo(cx + r * 0.18f, cy + r)
+            lineTo(cx - r * 0.18f, cy + r)
+            lineTo(cx - r * 0.18f, cy + r * 0.1f)
+            lineTo(cx - r * 0.55f, cy + r * 0.2f)
+            close()
+        }
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = amber; style = Paint.Style.STROKE; strokeWidth = dp(2f) }
+        c.drawPath(p, stroke)
+        c.restore()
     }
 
     private fun drawStatus(c: Canvas, left: Float, right: Float, top: Float, h: Float, kinds: Set<String>) {
