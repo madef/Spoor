@@ -56,7 +56,7 @@ class BikesActivity : Activity() {
         for (b in bikes) {
             val sensors = if (b.sensors.isEmpty()) "vélo par défaut (aucun capteur associé)"
             else b.sensors.joinToString { names[it] ?: it }
-            list.add(listItem(b.name, "${b.type.label} · ${fmtKg(b.weightKg)} kg · roue ${b.wheelMm} mm\n$sensors") { edit(b) })
+            list.add(listItem(b.name, "${b.type.label} · ${fmtKg(b.weightKg)} kg\n$sensors") { edit(b) })
         }
     }
 
@@ -73,14 +73,19 @@ class BikesActivity : Activity() {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setText(fmtKg(existing?.weightKg ?: 10.0))
         }
-        val wheel = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText((existing?.wheelMm ?: 2150).toString())
+        // Taille de pneu : utile seulement avec un capteur de vitesse sur le moyeu.
+        val hasSpeedSensor = settings.sensors.any { it.kind == Kinds.CSC }
+        val tyres = Tyres.list
+        val wheel = Spinner(this).apply {
+            adapter = ArrayAdapter(this@BikesActivity, android.R.layout.simple_spinner_dropdown_item, tyres.map { it.first })
+            setSelection(Tyres.indexFor(existing?.wheelMm ?: 2150))
         }
         form.add(name)
         form.add(text("Type", 14f)); form.add(type)
         form.add(text("Poids du vélo (kg)", 14f)); form.add(weight)
-        form.add(text("Circonférence de roue (mm)", 14f)); form.add(wheel)
+        if (hasSpeedSensor) {
+            form.add(text("Taille des pneus (pour le capteur de vitesse)", 14f)); form.add(wheel)
+        }
         form.add(text("Capteurs montés sur ce vélo", 14f))
         val checks = settings.sensors.map { s ->
             CheckBox(this).apply {
@@ -98,7 +103,7 @@ class BikesActivity : Activity() {
                     name.text.toString().ifBlank { "Vélo" },
                     BikeType.entries[type.selectedItemPosition],
                     weight.text.toString().replace(',', '.').toDoubleOrNull() ?: 10.0,
-                    wheel.text.toString().toIntOrNull() ?: 2150,
+                    if (hasSpeedSensor) tyres[wheel.selectedItemPosition].second else existing?.wheelMm ?: 2150,
                     checks.filter { it.isChecked }.map { it.tag as String }.toSet(),
                 )
                 val bikes = settings.bikes.toMutableList()
@@ -116,4 +121,22 @@ class BikesActivity : Activity() {
         }
         b.show()
     }
+}
+
+/** Tailles de pneus courantes et circonférence correspondante (mm). */
+object Tyres {
+    val list = listOf(
+        "700 × 25 (route)" to 2105,
+        "700 × 28 (route)" to 2136,
+        "700 × 32" to 2155,
+        "700 × 35" to 2168,
+        "700 × 40 (gravel)" to 2200,
+        "700 × 45 (gravel)" to 2220,
+        "650 × 47 (gravel)" to 2090,
+        "27,5 × 2,2 (VTT)" to 2180,
+        "29 × 2,2 (VTT)" to 2290,
+        "29 × 2,4 (VTT)" to 2320,
+    )
+
+    fun indexFor(mm: Int): Int = list.indices.minByOrNull { kotlin.math.abs(list[it].second - mm) } ?: 0
 }

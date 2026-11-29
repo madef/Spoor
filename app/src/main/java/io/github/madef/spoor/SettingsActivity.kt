@@ -38,8 +38,6 @@ class SettingsActivity : Activity() {
         root.add(numberField("Durée main posée (ms)", settings.holdMs) { settings.holdMs = it })
         root.add(check("Rallumer l'écran sur un geste quand il est éteint", settings.wakeOnGesture) { settings.wakeOnGesture = it })
 
-        root.add(section("CAPTEUR DE VITESSE"))
-        root.add(numberField("Circonférence de roue (mm)", settings.wheelMm.toLong()) { settings.wheelMm = it.toInt() })
 
         root.add(section("AUTORISATIONS ANDROID"))
         if (Build.VERSION.SDK_INT >= 34) {
