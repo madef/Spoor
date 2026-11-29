@@ -10,7 +10,6 @@ import android.content.pm.PackageInstaller
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
-import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -21,7 +20,9 @@ import kotlin.concurrent.thread
  * de build, télécharge l'APK et lance l'installation (Android demande confirmation).
  */
 object Updater {
-    private const val RELEASE_URL = "https://api.github.com/repos/madef/Spoor/releases/tags/test"
+    // Fichiers publiés sur github.com (pas d'appel à api.github.com, souvent filtré par les bloqueurs DNS).
+    private const val VERSION_URL = "https://github.com/madef/Spoor/releases/download/test/version.txt"
+    private const val APK_URL = "https://github.com/madef/Spoor/releases/download/test/spoor-test.apk"
     private val main = Handler(Looper.getMainLooper())
 
     class Release(val build: Int, val apkUrl: String, val sizeBytes: Long)
@@ -29,29 +30,16 @@ object Updater {
     private fun installedBuild(context: Context): Long =
         context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
 
-    /** Interroge GitHub (hors du fil principal). Renvoie null si rien de plus récent. */
+    /** Lit le numéro du dernier build (hors du fil principal). Renvoie null si rien de plus récent. */
     private fun fetchNewer(context: Context): Release? {
-        val conn = URL(RELEASE_URL).openConnection() as HttpURLConnection
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        val conn = URL(VERSION_URL).openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = true
         conn.connectTimeout = 10_000
         conn.readTimeout = 10_000
         try {
             if (conn.responseCode != 200) throw IllegalStateException("GitHub a répondu ${conn.responseCode}")
-            val json = JSONObject(conn.inputStream.bufferedReader().readText())
-            val build = Regex("build (\\d+)").find(json.optString("name"))?.groupValues?.get(1)?.toInt()
-                ?: return null
-            val assets = json.getJSONArray("assets")
-            for (i in 0 until assets.length()) {
-                val a = assets.getJSONObject(i)
-                if (a.getString("name").endsWith(".apk")) {
-                    return if (build > installedBuild(context)) {
-                        Release(build, a.getString("browser_download_url"), a.optLong("size"))
-                    } else {
-                        null
-                    }
-                }
-            }
-            return null
+            val build = conn.inputStream.bufferedReader().readText().trim().toInt()
+            return if (build > installedBuild(context)) Release(build, APK_URL, 0) else null
         } finally {
             conn.disconnect()
         }
