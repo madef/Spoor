@@ -177,7 +177,7 @@ class SpoorService : Service(), SensorEventListener {
         val batterySummary = try { battery?.finish() } catch (e: Exception) { "relevé batterie impossible : ${e.message}" }
         if (::recorder.isInitialized) {
             Hub.lastRide = try {
-                recorder.finish()?.let { "Sortie enregistrée : $it (${recorder.points} points)" }
+                recorder.finish(Bikes.active(settings)?.name)?.let { "Sortie enregistrée : $it (${recorder.points} points)" }
                     ?: "Sortie terminée, aucun point GPS enregistré"
             } catch (e: Exception) {
                 "Sortie terminée, enregistrement impossible : ${e.message}"

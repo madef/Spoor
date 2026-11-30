@@ -33,6 +33,11 @@ class MainActivity : Activity() {
         root.add(section("ÉTAT"))
         status = root.add(text("", 15f)) as TextView
 
+        root.add(section("SORTIES"))
+        root.add(listItem("Mes sorties", "Distance, temps et dénivelé de tes sorties") {
+            startActivity(Intent(this, RidesActivity::class.java))
+        })
+
         root.add(section("CONFIGURATION"))
         root.add(listItem("Capteurs", "Rechercher, ajouter et retirer des capteurs Bluetooth") {
             startActivity(Intent(this, SensorsActivity::class.java))

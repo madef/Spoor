@@ -17,6 +17,7 @@
 | Auto-pause, battery log, wind and temperature, estimated power, barometer | Built, not yet validated |
 | Strava connection (bikes, weight, automatic upload) | Built, not yet validated |
 | Garmin Varia radar | Pairing and display built; data decoding is a guess, to be checked on the real radar |
+| Rides screen (list, totals, details, no map) | Built, not yet validated |
 | Turn-by-turn navigation and offline maps | In progress on a separate branch (see below) |
 
 ### Ride screen
@@ -62,6 +63,7 @@ The proximity sensor (top of the screen) is read by a foreground service, also w
 - **Auto-pause** below 3 km/h for 5 s (can be turned off): averages and moving time exclude pauses.
 - At the end of a ride, the track is saved as **GPX** in `Downloads/Spoor/spoor-YYYY-MM-DD-HHMM.gpx`, one point per second, with power, heart rate and cadence in the extensions read by Strava and Komoot.
 - A **battery log** is saved next to it (`…-batterie.csv`, one line every 30 s: percentage, current, voltage, temperature, screen and GPS state), with a summary on the home screen (% per hour, estimated battery life).
+- **Mes sorties** (home screen): weekly, monthly or yearly totals (distance, moving time, elevation gain), a list of rides and details for each one (average and max power, heart rate, cadence, max speed), with Strava upload, GPX sharing and removal from the list (the copy in Downloads is kept). Each ride is also kept inside the app; GPX files in `Downloads/Spoor` created since the app was installed are picked up. No map yet.
 
 ### Weather
 
@@ -125,6 +127,7 @@ The main app has no third-party dependency: the interface is built in code (no X
 | `BleSensors.kt` | Bluetooth LE connection and decoding (power, heart rate, speed/cadence, radar) |
 | `ProximityGestures.kt` | Single pass, double pass, hand held |
 | `GpsTracker.kt`, `GpxRecorder.kt` | GPS and GPX file |
+| `Rides.kt`, `RidesActivity.kt`, `RideDetailActivity.kt` | Rides screen: GPX reading, totals, details, sharing |
 | `PowerEstimator.kt`, `Bikes.kt` | Estimated power, bikes |
 | `Wind.kt` | Open-Meteo wind and temperature |
 | `Strava.kt` | Strava OAuth, bikes, upload |

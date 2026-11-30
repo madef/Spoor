@@ -17,6 +17,7 @@
 | Pause automatique, relevé batterie, vent et température, puissance estimée, baromètre | Fait, pas encore validé |
 | Connexion Strava (vélos, poids, envoi automatique) | Fait, pas encore validé |
 | Radar Garmin Varia | Appairage et affichage faits ; décodage des données supposé, à vérifier sur le vrai radar |
+| Écran « Sorties » (liste, totaux, détail, sans carte) | Fait, pas encore validé |
 | Navigation étape par étape et cartes hors ligne | En cours sur une branche séparée (voir plus bas) |
 
 ### Écran de sortie
@@ -62,6 +63,7 @@ Le capteur de proximité (en haut de l'écran) est lu par un service au premier 
 - **Pause automatique** sous 3 km/h pendant 5 s (désactivable) : moyennes et temps en mouvement hors pauses.
 - À la fin de la sortie, la trace est enregistrée en **GPX** dans `Téléchargements/Spoor/spoor-AAAA-MM-JJ-HHMM.gpx`, un point par seconde, avec puissance, cardio et cadence dans les extensions lues par Strava et Komoot.
 - Un **relevé batterie** est enregistré à côté (`…-batterie.csv`, une ligne toutes les 30 s : pourcentage, courant, tension, température, état de l'écran et du GPS), avec un résumé sur l'accueil (% par heure, autonomie estimée).
+- **Mes sorties** (accueil) : totaux de la semaine, du mois ou de l'année (distance, temps en mouvement, dénivelé), liste des sorties et détail de chacune (moyennes et maxima de puissance, cardio, cadence, vitesse max), avec envoi à Strava, partage du GPX et suppression de la liste (la copie dans Téléchargements est gardée). Chaque sortie est aussi gardée dans l'appli ; les GPX de `Téléchargements/Spoor` créés depuis l'installation sont repris. Pas de carte pour l'instant.
 
 ### Météo
 
@@ -125,6 +127,7 @@ L'appli principale n'a aucune dépendance tierce : l'interface est construite en
 | `BleSensors.kt` | Connexion et décodage Bluetooth LE (puissance, cardio, vitesse/cadence, radar) |
 | `ProximityGestures.kt` | Passage simple, double passage, main posée |
 | `GpsTracker.kt`, `GpxRecorder.kt` | GPS et fichier GPX |
+| `Rides.kt`, `RidesActivity.kt`, `RideDetailActivity.kt` | Écran des sorties : lecture des GPX, totaux, détail, partage |
 | `PowerEstimator.kt`, `Bikes.kt` | Puissance estimée, vélos |
 | `Wind.kt` | Vent et température Open-Meteo |
 | `Strava.kt` | OAuth Strava, vélos, envoi |

@@ -114,6 +114,24 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true" />
 
+        <activity
+            android:name=".RidesActivity"
+            android:exported="false"
+            android:label="Sorties"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
+            android:name=".RideDetailActivity"
+            android:exported="false"
+            android:label="Sortie"
+            android:parentActivityName=".RidesActivity" />
+
+        <provider
+            android:name=".RidesProvider"
+            android:authorities="${applicationId}.rides"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <receiver
             android:name=".InstallReceiver"
             android:exported="false" />

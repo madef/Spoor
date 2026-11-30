@@ -67,14 +67,18 @@ class GpxRecorder(private val context: Context) {
         if (points % 30 == 0) w.flush()
     }
 
-    /** Termine le fichier et le copie dans Téléchargements/Spoor. Renvoie le nom, ou null. */
-    fun finish(): String? {
+    /**
+     * Termine le fichier, le garde dans l'appli (écran Sorties) et le copie dans
+     * Téléchargements/Spoor. Renvoie le nom, ou null.
+     */
+    fun finish(bike: String? = null): String? {
         val w = writer ?: return null
         writer = null
         w.write("</trkseg></trk>\n</gpx>\n")
         w.close()
         if (points == 0) return null
         val name = "spoor-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.FRANCE).format(startDate) + ".gpx"
+        try { Rides.keep(context, file, name, bike) } catch (e: Exception) { Hub.log("Copie de la sortie impossible : ${e.message}") }
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, "application/gpx+xml")
