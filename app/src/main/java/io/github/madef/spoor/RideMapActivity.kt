@@ -24,6 +24,14 @@ object TrackCache {
         if (n == name) return track
         Dem.init(context)
         val t = Rides.file(context, n)?.let { RideTrack.load(it) }
+        if (t != null) {
+            // Vélo de la sortie (par son nom), sinon le vélo actuel, pour la puissance estimée.
+            val settings = Settings(context)
+            val bikeName = runCatching { Rides.list(context).firstOrNull { it.name == n }?.bike }.getOrNull()
+            val bike = settings.bikes.firstOrNull { it.name == bikeName } ?: Bikes.active(settings)
+            t.massKg = settings.riderKg + (bike?.weightKg ?: 10.0)
+            t.bikeType = bike?.type ?: BikeType.GRAVEL
+        }
         name = n; track = t
         return t
     }

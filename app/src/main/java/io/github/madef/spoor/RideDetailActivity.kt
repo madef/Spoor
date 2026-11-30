@@ -57,6 +57,7 @@ class RideDetailActivity : Activity() {
 
         root.add(section("MOYENNES · MAXIMA"))
         if (s.avgPower != null) line("Puissance", "${s.avgPower} W · ${s.maxPower} W")
+        else root.add(estLine)
         if (s.avgHr != null) line("Cardio", "${s.avgHr} bpm · ${s.maxHr} bpm")
         if (s.avgCad != null) line("Cadence", "${s.avgCad} rpm")
         line("Vitesse max", "${Fmt.dec(s.maxKmh)} km/h")
@@ -71,6 +72,7 @@ class RideDetailActivity : Activity() {
 
     private val trackBox by lazy { LinearLayout(this).apply { orientation = LinearLayout.VERTICAL } }
     private var track: RideTrack? = null
+    private val estLine by lazy { text("", 15f).apply { visibility = android.view.View.GONE } }
     private var mode = TrackMode.SLOPE
     private lateinit var map: TrackMapView
     private lateinit var profile: TrackProfileView
@@ -95,6 +97,10 @@ class RideDetailActivity : Activity() {
                 pointInfo = text("", 13f).apply { alpha = 0.7f }
                 profile.onSelect = { i -> map.selected = i; pointInfo.text = if (i >= 0) t.describe(i) else "" }
                 applyMode()
+                if (t.has(TrackMode.POWER_EST)) t.averagePowerEst()?.let { w ->
+                    estLine.text = "≈ $w W (estimée d'après la vitesse, la pente et le poids)"
+                    estLine.visibility = android.view.View.VISIBLE
+                }
             }
         }
     }

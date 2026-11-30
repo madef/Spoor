@@ -17,7 +17,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** Couleur de la trace d'une sortie. */
-enum class TrackMode(val label: String) { SLOPE("Pente"), SPEED("Vitesse"), POWER("Puissance"), HEART("Cardio") }
+enum class TrackMode(val label: String) { SLOPE("Pente"), SPEED("Vitesse"), POWER("Puissance"), POWER_EST("Puissance estimée"), HEART("Cardio") }
 
 /**
  * Trace complète d'une sortie enregistrée (GPX Spoor) : positions, altitude, temps et
@@ -87,10 +87,42 @@ class RideTrack(
         v
     }
 
+    /** Masse totale (cycliste + vélo) et type de vélo, pour la puissance estimée. */
+    var massKg = 85.0
+    var bikeType = BikeType.GRAVEL
+
+    /**
+     * Puissance estimée (W), quand la sortie n'a pas de capteur : même bilan des forces que
+     * pendant la sortie (pente, roulement, air à 15 °C sans vent, accélération).
+     */
+    val powerEst: DoubleArray by lazy {
+        val p = DoubleArray(size)
+        for (i in 0 until size) {
+            val v = speed[i] / 3.6
+            if (v < 1.0) continue
+            var a = 0.0
+            if (i > 0 && i < size - 1 && time[i + 1] > time[i - 1] && time[i - 1] != 0L) {
+                a = ((speed[i + 1] - speed[i - 1]) / 3.6 / ((time[i + 1] - time[i - 1]) / 1000.0)).coerceIn(-3.0, 3.0)
+            }
+            val g = (grade[i] / 100).coerceIn(-0.25, 0.25)
+            val alt = profile[i].takeIf { !it.isNaN() } ?: 0.0
+            val rho = 1.225 * Math.exp(-alt / 8434.0)
+            val norm = Math.sqrt(1 + g * g)
+            val f = massKg * 9.81 * (bikeType.crr / norm + g / norm) + 0.5 * rho * bikeType.cda * v * v + massKg * 1.05 * a
+            p[i] = max(0.0, f * v / 0.97)
+        }
+        // Lissage sur ±3 points, comme la puissance 3 s.
+        DoubleArray(size) { i -> (max(0, i - 3)..min(size - 1, i + 3)).map { p[it] }.average() }
+    }
+
+    /** Puissance estimée moyenne en mouvement. */
+    fun averagePowerEst(): Int? = powerEst.filter { it > 0 }.takeIf { it.isNotEmpty() }?.average()?.toInt()
+
     fun has(mode: TrackMode) = when (mode) {
         TrackMode.SLOPE -> true
         TrackMode.SPEED -> time.count { it != 0L } > size / 2
         TrackMode.POWER -> power.count { it >= 0 } > size / 10
+        TrackMode.POWER_EST -> !has(TrackMode.POWER) && has(TrackMode.SPEED)
         TrackMode.HEART -> hr.count { it > 0 } > size / 10
     }
 
@@ -105,12 +137,13 @@ class RideTrack(
             when (mode) {
                 TrackMode.SPEED -> speed[it]
                 TrackMode.POWER -> power[it].toDouble()
+                TrackMode.POWER_EST -> powerEst[it]
                 else -> hr[it].toDouble()
             }
         }
         // Quatre classes selon les quartiles de la sortie, du jaune au rouge.
         val valid = raw.filter { it > 0 }.sorted()
-        val unit = when (mode) { TrackMode.SPEED -> "km/h"; TrackMode.POWER -> "W"; else -> "bpm" }
+        val unit = when (mode) { TrackMode.SPEED -> "km/h"; TrackMode.POWER, TrackMode.POWER_EST -> "W"; else -> "bpm" }
         if (valid.isEmpty()) return Coloring(IntArray(size) { DIM }, emptyList())
         val q = listOf(0.25, 0.5, 0.75).map { valid[(it * (valid.size - 1)).toInt()] }
         val c = IntArray(size) { i ->
@@ -137,6 +170,7 @@ class RideTrack(
         parts += "pente ${grade[i].toInt()} %"
         if (time[i] != 0L) parts += "${"%.1f".format(Locale.FRANCE, speed[i])} km/h"
         if (power[i] >= 0) parts += "${power[i]} W"
+        else if (has(TrackMode.POWER_EST) && powerEst[i] > 0) parts += "≈ ${powerEst[i].toInt()} W est."
         if (hr[i] > 0) parts += "${hr[i]} bpm"
         return parts.joinToString(" · ")
     }
