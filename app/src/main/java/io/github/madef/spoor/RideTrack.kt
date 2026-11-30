@@ -228,9 +228,13 @@ class RideTrack(
          */
         fun thumbnail(context: Context, name: String, wPx: Int, hPx: Int): Bitmap? {
             Dem.init(context)
+            OfflineMaps.Tiles.init(context)
+            val hasMap = OfflineMaps.Tiles.awaitReady()
             val dir = File(context.cacheDir, "vignettes").apply { mkdirs() }
-            val f = File(dir, "$name.png")
+            // Le nom dépend des cartes installées : une nouvelle carte redessine les vignettes.
+            val f = File(dir, "$name-${OfflineMaps.Tiles.signature ?: "sans-carte"}.png")
             if (f.isFile) android.graphics.BitmapFactory.decodeFile(f.path)?.let { return it }
+            dir.listFiles()?.filter { it.name.startsWith("$name-") || it.name == "$name.png" }?.forEach { it.delete() }
             val gpx = Rides.file(context, name) ?: return null
             val t = load(gpx) ?: return null
             val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
@@ -238,9 +242,22 @@ class RideTrack(
             c.drawColor(Color.BLACK)
             val pad = min(wPx, hPx) * 0.12f
             val k = min((wPx - 2 * pad) / (2 * t.halfW), (hPx - 2 * pad) / (2 * t.halfH))
+            // Fond de carte (dessiné une fois, puis gardé), un peu assombri pour que la trace ressorte.
+            if (hasMap) {
+                OfflineMaps.Tiles.draw(c, t.lat0, t.lon0, 0.0, 1.0 / k, wPx / 2f, hPx / 2f,
+                    Math.hypot(wPx.toDouble(), hPx.toDouble()).toFloat(), blocking = true)
+                c.drawColor(Color.argb(0x50, 0, 0, 0))
+            }
             val colors = t.coloring(TrackMode.SLOPE).colors
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = max(2f, wPx / 50f); strokeCap = Paint.Cap.ROUND }
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
             val step = max(1, t.size / 300)
+            val path = Path()
+            path.moveTo((wPx / 2 + t.x[0] * k).toFloat(), (hPx / 2 - t.y[0] * k).toFloat())
+            var j = step
+            while (j < t.size) { path.lineTo((wPx / 2 + t.x[j] * k).toFloat(), (hPx / 2 - t.y[j] * k).toFloat()); j += step }
+            paint.color = Color.BLACK; paint.strokeWidth = max(4f, wPx / 28f)
+            c.drawPath(path, paint)
+            paint.strokeWidth = max(2.5f, wPx / 50f)
             var i = 0
             while (i + step < t.size) {
                 paint.color = colors[i + step]
@@ -252,7 +269,9 @@ class RideTrack(
             return bmp
         }
 
-        fun dropThumbnail(context: Context, name: String) { File(File(context.cacheDir, "vignettes"), "$name.png").delete() }
+        fun dropThumbnail(context: Context, name: String) {
+            File(context.cacheDir, "vignettes").listFiles()?.filter { it.name.startsWith("$name-") || it.name == "$name.png" }?.forEach { it.delete() }
+        }
     }
 }
 

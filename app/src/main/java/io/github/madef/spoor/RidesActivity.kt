@@ -113,14 +113,14 @@ class RidesActivity : Activity() {
             }
             val r = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
             val thumb = android.widget.ImageView(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
-            r.addView(thumb, LinearLayout.LayoutParams(dp(76), dp(58)).apply { setMargins(0, 0, dp(12), 0) })
+            r.addView(thumb, LinearLayout.LayoutParams(dp(96), dp(72)).apply { setMargins(0, 0, dp(12), 0) })
             r.add(item, 1f)
             r.setOnClickListener { item.performClick() }
             list.add(r)
             thumbs += s.name to thumb
         }
         // Vignettes des traces, une par une en arrière-plan (gardées en cache ensuite).
-        val w = dp(76); val h = dp(58)
+        val w = dp(96); val h = dp(72)
         thread {
             for ((n, v) in thumbs) {
                 if (isDestroyed) break

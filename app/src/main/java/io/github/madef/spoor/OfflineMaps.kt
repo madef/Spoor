@@ -230,6 +230,52 @@ object OfflineMaps {
             renderer = null; store = null; theme = null
         }
 
+        /** Sur le fil de la carte : tuile lue sur le disque, sinon dessinée (si encore utile ou [force]). */
+        private fun load(x: Int, y: Int, z: Int, key: String, force: Boolean): Bitmap? {
+            cache.get(key)?.let { return it }
+            // Déjà dessinée lors d'un affichage précédent : lue sur le disque, bien plus vite.
+            val f = diskDir?.let { File(it, "${z}_${x}_$y.png") }
+            if (f != null && f.isFile) {
+                android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                })?.let { cache.put(key, it); return it }
+            }
+            // Plus à l'écran (carte déplacée ou zoomée entre-temps) : inutile de la dessiner.
+            if (!force && key !in wanted) return null
+            val r = renderer ?: return null
+            val job = RendererJob(Tile(x, y, z.toByte(), tileSize), store, theme, display, 1f, false, false)
+            val tb = r.executeJob(job) ?: return null
+            val bmp = AndroidGraphicFactory.getBitmap(tb).copy(Bitmap.Config.RGB_565, false)
+            tb.decrementRefCount()
+            cache.put(key, bmp)
+            if (f != null) runCatching { f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            return bmp
+        }
+
+        /** Tuile dessinée en attendant le résultat (vignettes). Jamais sur le fil principal. */
+        private fun getBlocking(x: Int, y: Int, z: Int): Bitmap? {
+            val key = "$z/$x/$y"
+            cache.get(key)?.let { return it }
+            val w = worker ?: return null
+            var out: Bitmap? = null
+            val latch = java.util.concurrent.CountDownLatch(1)
+            w.post { try { out = runCatching { load(x, y, z, key, force = true) }.getOrNull() } finally { latch.countDown() } }
+            latch.await(30, java.util.concurrent.TimeUnit.SECONDS)
+            return out
+        }
+
+        /** Attend que les cartes soient ouvertes ; vrai s'il y en a. Jamais sur le fil principal. */
+        fun awaitReady(): Boolean {
+            val w = worker ?: return false
+            val latch = java.util.concurrent.CountDownLatch(1)
+            w.post { latch.countDown() }
+            latch.await(30, java.util.concurrent.TimeUnit.SECONDS)
+            return available
+        }
+
+        /** Identifiant du jeu de cartes installé (pour les vignettes en cache), ou null sans carte. */
+        val signature: String? get() = if (available) diskDir?.name else null
+
         /** Tuile déjà dessinée, ou null (et elle est mise en file). */
         fun get(x: Int, y: Int, z: Int): Bitmap? {
             val key = "$z/$x/$y"
@@ -239,23 +285,7 @@ object OfflineMaps {
             worker?.post {
                 try {
                     if (gen != generation) return@post
-                    // Déjà dessinée lors d'un affichage précédent : lue sur le disque, bien plus vite.
-                    val f = diskDir?.let { File(it, "${z}_${x}_$y.png") }
-                    if (f != null && f.isFile) {
-                        android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply {
-                            inPreferredConfig = Bitmap.Config.RGB_565
-                        })?.let { cache.put(key, it); Hub.notifyData(); return@post }
-                    }
-                    // Plus à l'écran (carte déplacée ou zoomée entre-temps) : inutile de la dessiner.
-                    if (key !in wanted) return@post
-                    val r = renderer ?: return@post
-                    val job = RendererJob(Tile(x, y, z.toByte(), tileSize), store, theme, display, 1f, false, false)
-                    val tb = r.executeJob(job) ?: return@post
-                    val bmp = AndroidGraphicFactory.getBitmap(tb).copy(Bitmap.Config.RGB_565, false)
-                    tb.decrementRefCount()
-                    cache.put(key, bmp)
-                    Hub.notifyData()
-                    if (f != null) runCatching { f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                    if (load(x, y, z, key, force = false) != null) Hub.notifyData()
                 } catch (e: Exception) {
                     Hub.log("Rendu de carte impossible : ${e.message}")
                 } finally {
@@ -345,7 +375,7 @@ object OfflineMaps {
          * Dessine le fond de carte centré sur (lat, lon), tourné de [headingDeg], à l'échelle
          * [metersPerPx], le point central en (cx, cy). Les tuiles manquantes restent noires.
          */
-        fun draw(c: Canvas, lat: Double, lon: Double, headingDeg: Double, metersPerPx: Double, cx: Float, cy: Float, radiusPx: Float) {
+        fun draw(c: Canvas, lat: Double, lon: Double, headingDeg: Double, metersPerPx: Double, cx: Float, cy: Float, radiusPx: Float, blocking: Boolean = false) {
             if (!available) return
             val t = tileSize
             // Zoom dont la résolution est la plus proche de celle demandée (sans dépasser 18).
@@ -371,9 +401,9 @@ object OfflineMaps {
             for (ty in y0..y1) for (tx in x0..x1) tiles += intArrayOf(tx, ty)
             val ctx = wx / t; val cty = wy / t
             tiles.sortBy { (it[0] + 0.5 - ctx).pow(2) + (it[1] + 0.5 - cty).pow(2) }
-            wanted = tiles.map { "$z/${Math.floorMod(it[0], n.toInt())}/${it[1]}" }.toHashSet()
+            if (!blocking) wanted = tiles.map { "$z/${Math.floorMod(it[0], n.toInt())}/${it[1]}" }.toHashSet()
             for ((tx, ty) in tiles.map { it[0] to it[1] }) {
-                val bmp = get(Math.floorMod(tx, n.toInt()), ty, z)
+                val bmp = if (blocking) getBlocking(Math.floorMod(tx, n.toInt()), ty, z) else get(Math.floorMod(tx, n.toInt()), ty, z)
                 if (bmp != null) { c.drawBitmap(bmp, (tx * t).toFloat(), (ty * t).toFloat(), tilePaint); continue }
                 for (up in 1..4) {
                     val pz = z - up
