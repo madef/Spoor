@@ -263,7 +263,8 @@ class BleSensors(private val context: Context, private val settings: Settings) {
                         c.getDescriptor(Uuids.CCCD)?.let { pending.add(GattOp.Subscribe(it, BluetoothGattDescriptor.ENABLE_INDICATION_VALUE)) }
                     }
                 }
-                Hub.log("${sensor.name} : commande de lumière ${if (control != null) "trouvée" else "absente"}")
+                Hub.log("${sensor.name} : commande de lumière ${if (control != null) "trouvée" else "absente"}" +
+                    (svc?.characteristics?.joinToString(prefix = " (", postfix = ")") { it.uuid.toString().substring(4, 8) } ?: " (service 2f00 absent)"))
             }
             if (pending.isEmpty()) {
                 val found = g.services.joinToString { it.uuid.toString().substring(0, 8) }

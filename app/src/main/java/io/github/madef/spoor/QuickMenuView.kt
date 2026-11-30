@@ -92,6 +92,12 @@ class QuickMenuView(context: Context, private val actions: Actions) : View(conte
             }
             light += Item("Mode de la lumière", if (Varia.isOn) Varia.desired.label else "Éteinte") { showLight() }
         }
+        else if (Settings(context).sensors.any { it.kind == Kinds.RADAR }) {
+            // Varia enregistré mais pas pilotable : on dit pourquoi au lieu de ne rien montrer.
+            val why = if (!Varia.connected) "Varia pas encore connecté : allume-le, il se connecte seul"
+            else "Commande de lumière introuvable sur ce Varia (voir Diagnostic)"
+            light += Item("Lumière Varia", why) { showMain() }
+        }
         items = light + listOf(
             Item("Réactiver le tactile", "Pour toucher l'écran") { close(); actions.unlockTouch() },
             Item("Choisir un itinéraire", active?.name ?: "Aucun itinéraire suivi") { showRoutes() },
