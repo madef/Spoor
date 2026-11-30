@@ -45,7 +45,7 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${appLabel}"
         android:supportsRtl="true"
         android:theme="@style/Spoor.Config">
 
@@ -83,9 +83,42 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:host="localhost"
-                    android:scheme="spoor" />
+                    android:scheme="${stravaScheme}" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".RoutesActivity"
+            android:exported="true"
+            android:label="Itinéraires"
+            android:launchMode="singleTop"
+            android:parentActivityName=".MainActivity">
+            <!-- Ouvrir ou partager un fichier GPX depuis une autre appli. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/gpx+xml" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".RouteActivity"
+            android:exported="false"
+            android:label="Itinéraire"
+            android:parentActivityName=".RoutesActivity" />
+
+        <activity
+            android:name=".StravaRoutesActivity"
+            android:exported="false"
+            android:label="Itinéraires Strava"
+            android:parentActivityName=".RoutesActivity" />
+
+        <activity
+            android:name=".MapsActivity"
+            android:exported="false"
+            android:label="Cartes hors ligne"
+            android:parentActivityName=".MainActivity" />
 
         <activity
             android:name=".BikesActivity"
@@ -94,10 +127,16 @@
             android:parentActivityName=".MainActivity" />
 
         <activity
-            android:name=".FieldsActivity"
+            android:name=".ProfilesActivity"
             android:exported="false"
-            android:label="Champs de l’écran"
+            android:label="Profils d’écran"
             android:parentActivityName=".MainActivity" />
+
+        <activity
+            android:name=".ProfileActivity"
+            android:exported="false"
+            android:label="Profil d’écran"
+            android:parentActivityName=".ProfilesActivity" />
 
         <activity
             android:name=".RideActivity"

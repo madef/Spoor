@@ -106,7 +106,11 @@ Ce qu'elle essaie :
 
 - Import d'itinéraires depuis un fichier GPX ou depuis vos itinéraires Strava. Komoot n'a pas d'API publique : exporter le tour en GPX dans Komoot, puis importer le fichier.
 - Virages déduits de la forme du tracé (changement de direction de plus de 35°, sans noms de rue), alerte 150 m avant chaque virage, alerte hors tracé, sens inverse.
-- Cartes hors ligne téléchargées par région ou pays (Mapsforge, données OpenStreetMap de download.mapsforge.org) au thème orange sur noir, avec le tracé sur la carte.
+- Cartes hors ligne téléchargées par région ou pays (Mapsforge, données OpenStreetMap de download.mapsforge.org), en couleur sur fond noir : forêts, prairies, eau, points d'eau et sources, pistes et sentiers distincts.
+- Pentes : le tracé suivi change de couleur selon la pente (orange sous 4 %, puis de plus en plus rouge à 8 % et 12 %). Sans itinéraire, les routes autour de soi montrent aussi leurs pentes, grâce au relief (SRTM, environ 3 Mo par dalle de 1°) à télécharger depuis **Cartes hors ligne**.
+- Carte automatique : elle s'affiche 200 m avant un virage et dans les montées de plus de 3 % (réglable dans **Réglages**) ; un passage de main la garde, un autre la range. Les boutons volume zooment quand la carte est visible.
+- Menu rapide sans toucher l'écran : main posée = ouvrir puis valider le bouton entouré, passage = suivant, double passage = fermer (volume bas : suivant, appui long : valider). Il sert à réactiver le tactile, choisir un itinéraire (avec aperçu du tracé, du plus proche au plus loin), terminer la sortie ou ouvrir le menu complet en tuiles.
+- Profils d'écran (à la place de « Champs de l'écran ») : tuiles, ordre et visibilité par profil, et quatre modes pour la puissance (masquée ; toujours, estimée sans capteur ; toujours, capteur seulement ; seulement si le capteur émet).
 - Une simulation (un cycliste virtuel à 25 km/h) pour vérifier les annonces ; les sorties simulées ne sont pas envoyées à Strava.
 
 Rien de cela n'a encore été essayé dehors, et le téléchargement des cartes n'a pas pu être testé depuis l'environnement de compilation.

@@ -1,0 +1,50 @@
+name: APK Spoor Nav (navigation, branche de travail)
+
+# Compile la variante « Spoor Nav » (identifiant io.github.madef.spoor.nav) depuis la branche
+# de la navigation. Elle s'installe à côté de Spoor sans la remplacer et ne touche pas
+# à la release « test » utilisée par la mise à jour automatique de Spoor.
+on:
+  push:
+    branches: [claude/project-thread-3lajkq]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Compiler l'APK Spoor Nav
+        run: ./gradlew --no-daemon assembleDebug -PspoorNav=true
+
+      - name: Renommer l'APK
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk spoor-nav.apk
+          echo "${GITHUB_RUN_NUMBER}" > version.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spoor-nav-apk
+          path: spoor-nav.apk
+
+      - name: Publier la release « nav »
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete nav --yes --cleanup-tag || true
+          gh release create nav spoor-nav.apk version.txt \
+            --target "${GITHUB_SHA}" \
+            --prerelease \
+            --latest=false \
+            --title "Spoor Nav (navigation, essai), build ${GITHUB_RUN_NUMBER}" \
+            --notes "Variante de test de la navigation étape par étape, compilée depuis la branche ${GITHUB_REF_NAME} (commit ${GITHUB_SHA}). Appli distincte « Spoor Nav » : elle s'installe à côté de Spoor sans la remplacer."

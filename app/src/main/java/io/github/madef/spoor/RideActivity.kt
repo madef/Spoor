@@ -36,9 +36,16 @@ class RideActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var volumeLongPress = false
     private lateinit var controls: LinearLayout
+    private lateinit var quickMenu: QuickMenuView
+    private lateinit var fullMenu: FullMenuView
 
     private val refresh: () -> Unit = { view.invalidate() }
     private val onGesture: (Gesture) -> Unit = { g -> applyGesture(g) }
+    /** Virage proche ou hors tracé : on sort de l'éco pour montrer le bandeau. */
+    private val onNavAlert: (NavAlert) -> Unit = { a ->
+        if ((a == NavAlert.APPROACH || a == NavAlert.OFF_ROUTE) && view.eco && settings.navWake) wakeFromEco(withMap = false)
+        view.invalidate()
+    }
     private val ticker = object : Runnable {
         override fun run() {
             if (!view.eco) view.invalidate()
@@ -64,10 +71,31 @@ class RideActivity : Activity() {
         val root = FrameLayout(this)
         root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         root.addView(controls, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(72), Gravity.BOTTOM))
+        quickMenu = QuickMenuView(this, quickActions)
+        fullMenu = FullMenuView(this)
+        root.addView(fullMenu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.addView(quickMenu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         setContentView(root)
         setLocked(settings.lockAtStart)
+        handleSimulate(intent)
         if (!Hub.serviceRunning) SpoorService.start(this)
         applyKeepScreenOn()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleSimulate(intent)
+    }
+
+    /** Simulation demandée depuis le détail d'un itinéraire. */
+    private fun handleSimulate(intent: Intent?) {
+        val id = intent?.getStringExtra(EXTRA_SIMULATE) ?: return
+        intent.removeExtra(EXTRA_SIMULATE)
+        val r = Routes(this).load(id) ?: return
+        Routes(this).activeId = id
+        Navigator.start(r)
+        Navigator.startSimulation()
+        setLocked(false)
     }
 
     override fun onResume() {
@@ -75,6 +103,7 @@ class RideActivity : Activity() {
         Hub.wakeTarget = RideActivity::class.java
         Hub.addDataListener(refresh)
         Hub.addGestureListener(onGesture)
+        Navigator.addAlertListener(onNavAlert)
         handler.post(ticker)
         applyFullscreen()
         if (SystemClock.elapsedRealtime() - Hub.wokeAt < 5000) {
@@ -96,6 +125,7 @@ class RideActivity : Activity() {
     override fun onPause() {
         Hub.removeDataListener(refresh)
         Hub.removeGestureListener(onGesture)
+        Navigator.removeAlertListener(onNavAlert)
         handler.removeCallbacks(ticker)
         super.onPause()
     }
@@ -111,8 +141,10 @@ class RideActivity : Activity() {
     }
 
     private fun applyGesture(g: Gesture) {
+        if (quickMenu.isOpen) { quickMenu.onGesture(g); return }
+        if (fullMenu.isOpen) { if (g == Gesture.DOUBLE) fullMenu.close() else if (g == Gesture.HOLD) openMenu(); return }
         when (g) {
-            Gesture.SINGLE -> if (view.eco) wakeFromEco(withMap = false) else setMap(!view.mapShown)
+            Gesture.SINGLE -> if (view.eco) wakeFromEco(withMap = false) else passOverMap()
             Gesture.DOUBLE -> if (view.eco) wakeFromEco(withMap = true) else setEco(true)
             Gesture.HOLD -> openMenu()
         }
@@ -133,23 +165,68 @@ class RideActivity : Activity() {
         if (settings.lockAtStart) handler.postDelayed(autoLock, AUTO_LOCK_MS)
     }
 
-    /** Menu de la sortie : ouvert par la main posée, l'appui long volume bas ou le bouton Menu. */
+    /** Menu rapide : ouvert par la main posée ou l'appui long volume bas, le tactile reste verrouillé. */
     private fun openMenu() {
         if (view.eco) setEco(false)
+        handler.removeCallbacks(backToEco)
+        fullMenu.close()
+        quickMenu.open()
+    }
+
+    private val quickActions = object : QuickMenuView.Actions {
+        override fun unlockTouch() = setLocked(false)
+        override fun chooseRoute(id: String?) {
+            val routes = Routes(this@RideActivity)
+            if (id == null) { Navigator.stop(); routes.activeId = null }
+            else routes.load(id)?.let { routes.activeId = id; Navigator.start(it) }
+            view.invalidate()
+        }
+        override fun endRide() = finishRide()
+        override fun fullMenu() = openFullMenu()
+        override fun closed() = view.invalidate()
+    }
+
+    /** Menu complet : grandes tuiles au toucher. */
+    private fun openFullMenu() {
+        quickMenu.close()
+        if (view.eco) setEco(false)
         if (view.touchLocked) setLocked(false)
-        val items = arrayOf("Terminer la sortie", "Champs de l'écran", "Réglages", "Capteurs", "Accueil (la sortie continue)", "Continuer")
-        AlertDialog.Builder(this)
-            .setTitle("Sortie en cours")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> confirmEnd()
-                    1 -> startActivity(Intent(this, FieldsActivity::class.java))
-                    2 -> startActivity(Intent(this, SettingsActivity::class.java))
-                    3 -> startActivity(Intent(this, SensorsActivity::class.java))
-                    4 -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                }
-            }
-            .show()
+        fun go(c: Class<*>) { fullMenu.close(); startActivity(Intent(this, c)) }
+        val t = mutableListOf(
+            FullMenuView.Tile(R.drawable.ic_route, "Itinéraires", Navigator.route?.name ?: "Aucun suivi") { go(RoutesActivity::class.java) },
+            FullMenuView.Tile(R.drawable.ic_map, "Carte", if (view.mapShown) "Épinglée" else "Automatique") { setMap(!view.mapShown); fullMenu.close() },
+            FullMenuView.Tile(R.drawable.ic_offline, "Cartes hors ligne", "Régions et relief") { go(MapsActivity::class.java) },
+            FullMenuView.Tile(R.drawable.ic_tiles, "Profil : " + settings.activeProfile.name, "Appui : profil suivant") {
+                val l = settings.profiles
+                val i = l.indexOfFirst { it.id == settings.activeProfile.id }
+                settings.activeProfileId = l[(i + 1) % l.size].id
+                openFullMenu(); view.invalidate()
+            },
+            FullMenuView.Tile(R.drawable.ic_sensor, "Capteurs") { go(SensorsActivity::class.java) },
+            FullMenuView.Tile(R.drawable.ic_gear, "Réglages") { go(SettingsActivity::class.java) },
+            FullMenuView.Tile(R.drawable.ic_eye, "Éco", "Écran noir") { fullMenu.close(); setEco(true) },
+            FullMenuView.Tile(R.drawable.ic_hand, "Verrouiller", "Tactile bloqué") { fullMenu.close(); setLocked(true) },
+        )
+        if (Navigator.active) t += FullMenuView.Tile(R.drawable.ic_nav_off, "Arrêter le guidage") {
+            Navigator.stop(); Routes(this).activeId = null; fullMenu.close(); view.invalidate()
+        }
+        if (Navigator.simulating) {
+            t += FullMenuView.Tile(R.drawable.ic_play, "Simulation", "Avancer de 1 km") { Navigator.simulationSkip(1000.0) }
+            t += FullMenuView.Tile(R.drawable.ic_stop, "Arrêter", "la simulation") { Navigator.stopSimulation(); fullMenu.close() }
+        }
+        t += FullMenuView.Tile(R.drawable.ic_home, "Accueil", "La sortie continue") {
+            fullMenu.close()
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
+        t += FullMenuView.Tile(R.drawable.ic_stop, "Terminer la sortie", danger = true) { confirmEnd() }
+        t += FullMenuView.Tile(R.drawable.ic_close, "Fermer") { fullMenu.close() }
+        fullMenu.open(t)
+    }
+
+    private fun finishRide() {
+        SpoorService.stop(this)
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finish()
     }
 
     private fun buildControls(): LinearLayout {
@@ -180,7 +257,7 @@ class RideActivity : Activity() {
         add("Verrouiller", amber) { setLocked(true) }
         add("Carte", amber) { setMap(!view.mapShown) }
         add("Éco", amber) { setEco(true) }
-        add("Menu", amber) { openMenu() }
+        add("Menu", amber) { openFullMenu() }
         return bar
     }
 
@@ -188,11 +265,7 @@ class RideActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Terminer la sortie ?")
             .setMessage("La trace est enregistrée en GPX dans Téléchargements/Spoor.")
-            .setPositiveButton("Terminer") { _, _ ->
-                SpoorService.stop(this)
-                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                finish()
-            }
+            .setPositiveButton("Terminer") { _, _ -> finishRide() }
             .setNegativeButton("Continuer", null)
             .show()
     }
@@ -206,6 +279,22 @@ class RideActivity : Activity() {
 
     private fun setMap(on: Boolean) {
         view.mapShown = on
+        if (!on) view.autoDismissed = true
+    }
+
+    /** Passage de main : épingle la carte automatique, ou range la carte affichée. */
+    private fun passOverMap() {
+        when {
+            view.mapShown -> setMap(false)
+            view.mapVisible() -> view.mapShown = true
+            else -> setMap(true)
+        }
+    }
+
+    /** Zoom par les boutons volume (carte visible) : 300 m, 600 m, 1,2 km, 2,5 km. */
+    private fun zoom(dir: Int) {
+        val i = (ZOOMS.indexOfFirst { it >= view.mapSpanM - 1 }.takeIf { it >= 0 } ?: ZOOMS.size - 1) + dir
+        view.mapSpanM = ZOOMS[i.coerceIn(0, ZOOMS.size - 1)]
     }
 
     /** Éco : écran noir, puis la mise en veille d'Android éteint l'écran. */
@@ -251,11 +340,17 @@ class RideActivity : Activity() {
 
     @Deprecated("Retour système")
     override fun onBackPressed() {
+        if (quickMenu.isOpen) { quickMenu.close(); return }
+        if (fullMenu.isOpen) { fullMenu.close(); return }
         if (view.touchLocked) return
         confirmEnd()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (quickMenu.isOpen && keyCode == KeyEvent.KEYCODE_VOLUME_UP) { if (event.repeatCount == 0) quickMenu.previous(); return true }
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && !view.eco && view.mapVisible()) {
+            zoom(-1); return true
+        }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             if (event.repeatCount == 0) {
                 volumeLongPress = false
@@ -269,7 +364,7 @@ class RideActivity : Activity() {
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             volumeLongPress = true
-            openMenu()
+            if (quickMenu.isOpen) quickMenu.validate() else openMenu()
             return true
         }
         return super.onKeyLongPress(keyCode, event)
@@ -281,12 +376,19 @@ class RideActivity : Activity() {
     }
 
     companion object {
+        const val EXTRA_SIMULATE = "simulate"
         private const val UNLOCK_MS = 1500L
         private const val AUTO_LOCK_MS = 30_000L
+        private val ZOOMS = doubleArrayOf(300.0, 600.0, 1200.0, 2500.0)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) return true
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (!volumeLongPress && quickMenu.isOpen) quickMenu.next()
+            else if (!volumeLongPress && !view.eco && view.mapVisible()) zoom(+1)
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && (quickMenu.isOpen || (!view.eco && view.mapVisible()))) return true
         return super.onKeyUp(keyCode, event)
     }
 }

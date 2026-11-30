@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
@@ -39,28 +40,26 @@ class MainActivity : Activity() {
         })
 
         root.add(section("CONFIGURATION"))
-        root.add(listItem("Capteurs", "Rechercher, ajouter et retirer des capteurs Bluetooth") {
-            startActivity(Intent(this, SensorsActivity::class.java))
-        })
-        root.add(listItem("Strava", "Connexion, import des vélos, envoi automatique des sorties") {
-            startActivity(Intent(this, StravaActivity::class.java))
-        })
-        root.add(listItem("Vélos et cycliste", "Vélo choisi selon les capteurs, poids pour la puissance estimée") {
-            startActivity(Intent(this, BikesActivity::class.java))
-        })
-        root.add(listItem("Champs de l'écran", "Ordre et visibilité des données affichées") {
-            startActivity(Intent(this, FieldsActivity::class.java))
-        })
-        root.add(listItem("Réglages", "Écran de sortie, gestes, roue, autorisations") {
-            startActivity(Intent(this, SettingsActivity::class.java))
-        })
-        root.add(listItem("Mise à jour", "Chercher une nouvelle version sur GitHub") {
-            Updater.check(this, quiet = false)
-        })
-        root.add(listItem("Diagnostic", "Journal, gestes et valeurs brutes des capteurs") {
-            if (ensurePermissions()) startActivity(Intent(this, RideTestActivity::class.java))
-        })
-        root.add(text("Version ${versionName()}", 13f).apply { alpha = 0.6f; setPadding(0, dp(24), 0, 0) })
+        val grid = root.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
+        val tiles = listOf(
+            HomeTile(R.drawable.ic_route, "Itinéraires", { routesStatus() }) { startActivity(Intent(this, RoutesActivity::class.java)) },
+            HomeTile(R.drawable.ic_offline, "Cartes hors ligne", { mapsStatus() }) { startActivity(Intent(this, MapsActivity::class.java)) },
+            HomeTile(R.drawable.ic_tiles, "Profils d'écran", { "Utilisé : " + settings.activeProfile.name }) { startActivity(Intent(this, ProfilesActivity::class.java)) },
+            HomeTile(R.drawable.ic_sensor, "Capteurs", { sensorsStatus() }) { startActivity(Intent(this, SensorsActivity::class.java)) },
+            HomeTile(R.drawable.ic_bike, "Vélos et cycliste", { settings.bikes.size.let { n -> if (n == 0) "Aucun vélo" else "$n vélo" + (if (n > 1) "s" else "") + ", choisi selon les capteurs" } }) { startActivity(Intent(this, BikesActivity::class.java)) },
+            HomeTile(R.drawable.ic_strava, "Strava", { "Connexion, vélos, envoi des sorties" }) { startActivity(Intent(this, StravaActivity::class.java)) },
+            HomeTile(R.drawable.ic_gear, "Réglages", { "Écran, gestes, carte automatique" }) { startActivity(Intent(this, SettingsActivity::class.java)) },
+            HomeTile(R.drawable.ic_update, "Mise à jour", { "Version ${versionName()}" }) { Updater.check(this, quiet = false) },
+            HomeTile(R.drawable.ic_diag, "Diagnostic", { "Journal, gestes, valeurs brutes" }) {
+                if (ensurePermissions()) startActivity(Intent(this, RideTestActivity::class.java))
+            },
+        )
+        tiles.chunked(2).forEach { pair ->
+            val r = row()
+            pair.forEach { r.add(buildTile(it), 1f) }
+            if (pair.size == 1) r.add(android.view.View(this), 1f)
+            grid.add(r)
+        }
 
         setContentView(ScrollView(this).apply { addView(root) })
         ensurePermissions()
@@ -79,8 +78,64 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    private class HomeTile(val icon: Int, val title: String, val status: () -> String, val onClick: () -> Unit)
+    private val tileStatus = mutableListOf<Pair<TextView, () -> String>>()
+
+    /** Tuile de l'accueil : icône, titre et une ligne d'état. */
+    private fun buildTile(t: HomeTile): android.view.View {
+        val fg = TextView(this).currentTextColor
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), android.graphics.Color.argb(0x40, android.graphics.Color.red(fg), android.graphics.Color.green(fg), android.graphics.Color.blue(fg)))
+            }
+            isClickable = true
+            foreground = getDrawable(android.R.drawable.list_selector_background)
+            setOnClickListener { t.onClick() }
+        }
+        box.addView(android.widget.ImageView(this).apply {
+            setImageResource(t.icon)
+            imageTintList = android.content.res.ColorStateList.valueOf(fg)
+        }, LinearLayout.LayoutParams(dp(32), dp(32)))
+        box.addView(text(t.title, 16f, true).apply { setPadding(0, dp(10), 0, 0) })
+        val st = text("", 13f).apply { alpha = 0.7f }
+        box.addView(st)
+        tileStatus += st to t.status
+        return android.widget.FrameLayout(this).apply {
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            addView(box, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, dp(124)))
+        }
+    }
+
+    private fun routesStatus(): String {
+        val r = Routes(this)
+        val l = r.list()
+        val active = r.activeId?.let { id -> l.firstOrNull { it.id == id }?.name }
+        return active?.let { "Suivi : $it" } ?: if (l.isEmpty()) "Aucun itinéraire" else "${l.size} itinéraire" + (if (l.size > 1) "s" else "")
+    }
+
+    private fun mapsStatus(): String {
+        val n = OfflineMaps.installed(this).size
+        return if (n == 0) "Aucune carte" else "$n carte" + (if (n > 1) "s" else "") + " sur le téléphone"
+    }
+
+    private fun sensorsStatus(): String {
+        val s = settings.sensors
+        if (s.isEmpty()) return "Aucun capteur"
+        val on = s.count { Hub.deviceStatus[it.address].let { st -> st != null && (st.startsWith("connecté") || st.startsWith("reçoit")) } }
+        return "${s.size} enregistré" + (if (s.size > 1) "s" else "") + if (Hub.serviceRunning) ", $on connecté" + (if (on > 1) "s" else "") else ""
+    }
+
     private fun updateStatus() {
-        startButton.text = if (Hub.serviceRunning) "Reprendre la sortie" else "Démarrer une sortie"
+        tileStatus.forEach { (v, f) -> v.text = f() }
+        val routeName = Routes(this).let { r -> r.activeId?.let { id -> r.list().firstOrNull { it.id == id }?.name } }
+        startButton.text = when {
+            Hub.serviceRunning -> "Reprendre la sortie"
+            routeName != null -> "Démarrer avec « $routeName »"
+            else -> "Démarrer une sortie"
+        }
         stopButton.visibility = if (Hub.serviceRunning) android.view.View.VISIBLE else android.view.View.GONE
         val lines = mutableListOf<String>()
         lines += if (Hub.serviceRunning) "Sortie en cours" else "Aucune sortie en cours"

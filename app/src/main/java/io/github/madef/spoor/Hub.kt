@@ -119,6 +119,9 @@ object Hub {
 
     @Volatile var serviceRunning = false
 
+    /** Une simulation de navigation a tourné pendant la sortie : pas d'envoi à Strava. */
+    @Volatile var simulationUsed = false
+
     /** Pause automatique en cours (vitesse sous 3 km/h depuis plus de 5 s). */
     @Volatile var paused = false
 

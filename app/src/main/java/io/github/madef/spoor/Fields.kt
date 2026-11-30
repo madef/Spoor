@@ -34,6 +34,35 @@ enum class Visibility(val label: String) {
 
 data class FieldSetting(val field: Field, val visibility: Visibility)
 
+/** Affichage de la puissance : la tuile peut montrer une estimation quand il n'y a pas de capteur. */
+enum class PowerMode(val label: String) {
+    HIDDEN("Masquée"),
+    ALWAYS_ESTIMATED("Toujours, estimée sans capteur"),
+    ALWAYS_SENSOR("Toujours, capteur seulement (— sans capteur)"),
+    WHEN_SENSOR("Seulement si le capteur émet"),
+}
+
+/** Profil d'écran : tuiles, ordre, visibilité de chacune et mode de la puissance. */
+data class Profile(val id: String, val name: String, val fields: List<FieldSetting>, val power: PowerMode)
+
+object ProfileDefaults {
+    fun all(current: List<FieldSetting>) = listOf(
+        Profile("p1", "Complet", current, PowerMode.ALWAYS_ESTIMATED),
+        Profile("p2", "Essentiel", listOf(
+            FieldSetting(Field.SPEED, Visibility.ALWAYS),
+            FieldSetting(Field.DURATION, Visibility.ALWAYS),
+            FieldSetting(Field.DISTANCE, Visibility.ALWAYS),
+            FieldSetting(Field.CLOCK, Visibility.ALWAYS),
+            FieldSetting(Field.POWER, Visibility.WHEN_ACTIVE),
+            FieldSetting(Field.HEART, Visibility.WHEN_ACTIVE),
+            FieldSetting(Field.CADENCE, Visibility.HIDDEN),
+            FieldSetting(Field.ELEVATION, Visibility.HIDDEN),
+            FieldSetting(Field.WIND, Visibility.HIDDEN),
+            FieldSetting(Field.TEMPERATURE, Visibility.HIDDEN),
+        ), PowerMode.WHEN_SENSOR),
+    )
+}
+
 object FieldDefaults {
     val list = listOf(
         FieldSetting(Field.POWER, Visibility.WHEN_ACTIVE),
@@ -49,14 +78,21 @@ object FieldDefaults {
     )
 }
 
-/** Champs à afficher maintenant, dans l'ordre choisi. */
-fun visibleFields(settings: Settings): List<Field> = settings.fields.filter {
-    when (it.visibility) {
-        Visibility.ALWAYS -> true
-        Visibility.WHEN_ACTIVE -> it.field.active()
-        Visibility.HIDDEN -> false
-    }
-}.map { it.field }
+/** Champs à afficher maintenant, dans l'ordre choisi (profil actif). */
+fun visibleFields(settings: Settings): List<Field> {
+    val p = settings.activeProfile
+    return p.fields.filter {
+        if (it.field == Field.POWER) when (p.power) {
+            PowerMode.HIDDEN -> false
+            PowerMode.ALWAYS_ESTIMATED, PowerMode.ALWAYS_SENSOR -> true
+            PowerMode.WHEN_SENSOR -> Hub.power.activeWithin(60_000)
+        } else when (it.visibility) {
+            Visibility.ALWAYS -> true
+            Visibility.WHEN_ACTIVE -> it.field.active()
+            Visibility.HIDDEN -> false
+        }
+    }.map { it.field }
+}
 
 object Fields {
     fun needsWeather(settings: Settings) = settings.fields.any {

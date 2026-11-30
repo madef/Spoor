@@ -21,8 +21,14 @@ import kotlin.concurrent.thread
  */
 object Updater {
     // Fichiers publiés sur github.com (pas d'appel à api.github.com, souvent filtré par les bloqueurs DNS).
-    private const val VERSION_URL = "https://github.com/madef/Spoor/releases/download/test/version.txt"
-    private const val APK_URL = "https://github.com/madef/Spoor/releases/download/test/spoor-test.apk"
+    // La variante « Spoor Nav » (identifiant .nav) suit sa propre release, sans toucher à « test ».
+    private fun isNav(context: Context) = context.packageName.endsWith(".nav")
+    private fun versionUrl(context: Context) = if (isNav(context))
+        "https://github.com/madef/Spoor/releases/download/nav/version.txt"
+    else "https://github.com/madef/Spoor/releases/download/test/version.txt"
+    private fun apkUrl(context: Context) = if (isNav(context))
+        "https://github.com/madef/Spoor/releases/download/nav/spoor-nav.apk"
+    else "https://github.com/madef/Spoor/releases/download/test/spoor-test.apk"
     private val main = Handler(Looper.getMainLooper())
 
     class Release(val build: Int, val apkUrl: String, val sizeBytes: Long)
@@ -32,14 +38,14 @@ object Updater {
 
     /** Lit le numéro du dernier build (hors du fil principal). Renvoie null si rien de plus récent. */
     private fun fetchNewer(context: Context): Release? {
-        val conn = URL(VERSION_URL).openConnection() as HttpURLConnection
+        val conn = URL(versionUrl(context)).openConnection() as HttpURLConnection
         conn.instanceFollowRedirects = true
         conn.connectTimeout = 10_000
         conn.readTimeout = 10_000
         try {
             if (conn.responseCode != 200) throw IllegalStateException("GitHub a répondu ${conn.responseCode}")
             val build = conn.inputStream.bufferedReader().readText().trim().toInt()
-            return if (build > installedBuild(context)) Release(build, APK_URL, 0) else null
+            return if (build > installedBuild(context)) Release(build, apkUrl(context), 0) else null
         } finally {
             conn.disconnect()
         }

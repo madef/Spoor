@@ -36,6 +36,16 @@ class SettingsActivity : Activity() {
             startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION).setData(Uri.parse("package:$packageName")))
         }) as LinearLayout
 
+        root.add(section("NAVIGATION"))
+        root.add(check("Rallumer l'écran à 150 m d'un virage et hors tracé", settings.navWake) { settings.navWake = it })
+
+        root.add(section("CARTE AUTOMATIQUE"))
+        root.add(text("La carte s'affiche seule quand elle sert, puis disparaît. Un passage de main la garde affichée.", 14f))
+        root.add(check("Avant chaque virage (navigation)", settings.autoMapTurns) { settings.autoMapTurns = it })
+        root.add(numberField("Distance avant le virage (m)", settings.autoMapTurnM.toLong()) { settings.autoMapTurnM = it.toInt() })
+        root.add(check("Dans les montées, avec ou sans itinéraire", settings.autoMapClimbs) { settings.autoMapClimbs = it })
+        root.add(numberField("À partir de quelle pente (%)", settings.autoMapClimbPct.toLong()) { settings.autoMapClimbPct = it.toInt() })
+
         root.add(section("GESTES DU CAPTEUR DE PROXIMITÉ"))
         root.add(text("Passage simple : la main passe devant le capteur moins longtemps que la durée max d'un passage. " +
             "Double passage : un second passage dans le délai. Main posée : la main reste devant au moins la durée indiquée.", 14f))

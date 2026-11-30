@@ -20,8 +20,50 @@ class RideView(context: Context, private val settings: Settings) : View(context)
 
     var eco = false
         set(v) { field = v; invalidate() }
+    /** Carte épinglée par un passage de main (ou le bouton Carte). */
     var mapShown = false
         set(v) { field = v; invalidate() }
+    /** Carte automatique refusée par un passage de main, jusqu'à la fin de la montée ou du virage. */
+    var autoDismissed = false
+    /** Échelle de la carte : largeur couverte, réglée par les boutons volume. */
+    var mapSpanM = settings.mapSpanM.toDouble()
+        set(v) { field = v; invalidate() }
+
+    /** Vrai si une montée ou un virage proche demande la carte en ce moment. */
+    fun autoMapWanted(): Boolean {
+        if (settings.autoMapTurns && Navigator.active && !Navigator.offRoute) {
+            val d = Navigator.distToNext()
+            val t = Navigator.nextTurn()
+            if (d != null && t != null && t.kind != TurnKind.ARRIVE && d <= settings.autoMapTurnM) return true
+        }
+        if (settings.autoMapClimbs && Navigator.hasFix) {
+            val pct = settings.autoMapClimbPct.toFloat()
+            val r = Navigator.route
+            if (r != null && !Navigator.offRoute) {
+                if (r.climbAhead(Navigator.alongM, 150.0, pct) != null) return true
+            } else {
+                // Sans itinéraire : relief devant soi, dans le sens de marche.
+                val h = Navigator.heading
+                if (h != null) {
+                    val lat = Navigator.posLat; val lon = Navigator.posLon
+                    val e0 = Dem.elevation(lat, lon)
+                    val ahead = 120.0
+                    val dLat = ahead * Math.cos(Math.toRadians(h)) / 111_320.0
+                    val dLon = ahead * Math.sin(Math.toRadians(h)) / (111_320.0 * Math.cos(Math.toRadians(lat)))
+                    val e1 = Dem.elevation(lat + dLat, lon + dLon)
+                    if (e0 != null && e1 != null && (e1 - e0) / ahead * 100 >= pct) return true
+                }
+            }
+        }
+        return false
+    }
+
+    /** Carte visible : épinglée, ou demandée automatiquement et pas refusée. */
+    fun mapVisible(): Boolean {
+        val auto = autoMapWanted()
+        if (!auto) autoDismissed = false
+        return mapShown || (auto && !autoDismissed)
+    }
     var touchLocked = false
         set(v) { field = v; invalidate() }
 
@@ -47,6 +89,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
+    private val nav = NavPainter(resources.displayMetrics.density, amber, amberDim, amberFaint, alert, condensed, labelFace)
     private val clock = SimpleDateFormat("HH:mm", Locale.FRANCE)
     private val battery = context.getSystemService(BatteryManager::class.java)
 
@@ -59,6 +102,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
 
     init {
         setBackgroundColor(Color.BLACK)
+        OfflineMaps.Tiles.init(context)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -81,16 +125,22 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         drawStatus(canvas, left, right, top, statusH, kinds)
         top += statusH + dp(10f)
 
+        // Navigation : bandeau du prochain virage et progression, toujours visibles.
+        if (Navigator.active) {
+            val big = nav.big()
+            val h = dp(if (big) 124f else 84f)
+            nav.drawBanner(canvas, RectF(left, top, right, top + h), big)
+            top += h + dp(8f)
+            top += nav.drawProgress(canvas, left, right, top) + dp(6f)
+        }
+
         // Zone carte (à la demande).
         var contentBottom = bottom
-        if (mapShown) {
-            val mapTop = top + (bottom - top) * 0.52f
+        if (mapVisible()) {
+            val mapTop = top + (bottom - top) * (if (Navigator.active) 0.40f else 0.45f)
             val r = RectF(left, mapTop, right, bottom)
-            canvas.drawRoundRect(r, dp(10f), dp(10f), linePaint)
-            labelPaint.textSize = dp(13f)
-            labelPaint.textAlign = Paint.Align.CENTER
-            canvas.drawText("CARTE : BIENTÔT", r.centerX(), r.centerY(), labelPaint)
-            labelPaint.textAlign = Paint.Align.LEFT
+            nav.climbPct = settings.autoMapClimbPct.toFloat()
+            nav.drawMap(canvas, r, mapSpanM)
             contentBottom = mapTop - dp(12f)
         }
 
@@ -102,7 +152,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         val rows = (tiles.size + 1) / 2
         val gap = dp(12f)
         val wantRow = dp(108f)
-        val scale = ((contentBottom - top) / (rows * wantRow + gap * (rows - 1))).coerceAtMost(1f)
+        val scale = ((contentBottom - top) / (rows * wantRow + gap * (rows - 1))).coerceIn(0.3f, 1f)
         val rowH = wantRow * scale
         val colW = (right - left - dp(12f)) / 2
         tiles.forEachIndexed { i, t ->
@@ -116,7 +166,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
     }
 
     private fun tileFor(f: Field): Tile = when (f) {
-        Field.POWER -> if (Hub.power.activeWithin(60_000) || !Hub.powerEst.activeWithin(60_000)) {
+        Field.POWER -> if (Hub.power.activeWithin(60_000) || settings.activeProfile.power != PowerMode.ALWAYS_ESTIMATED || !Hub.powerEst.activeWithin(60_000)) {
             Tile("PUISSANCE 3 S", fmt(if (Hub.power.fresh) Hub.power.rolling(3000) else null, 0), "W",
                 Hub.power.average()?.let { "moy ${fmt(it, 0)}" })
         } else {

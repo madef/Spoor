@@ -103,7 +103,7 @@ class StravaActivity : Activity() {
     /** Retour de Strava : spoor://localhost/strava?code=…&scope=… */
     private fun handleRedirect(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme != "spoor") return
+        if (data.scheme != Uri.parse(strava.redirect).scheme) return
         val error = data.getQueryParameter("error")
         val code = data.getQueryParameter("code")
         if (error != null || code == null) {

@@ -106,7 +106,11 @@ What it is trying out:
 
 - Import routes from a GPX file or from your Strava routes. Komoot has no public API: export the tour as GPX in Komoot, then import the file.
 - Turns inferred from the shape of the route (direction change over 35°, no street names), an alert 150 m before each turn, an off-route alert, reverse direction.
-- Offline maps downloaded per region or country (Mapsforge, OpenStreetMap data from download.mapsforge.org) with an orange-on-black theme, and the route on the map.
+- Offline maps downloaded per region or country (Mapsforge, OpenStreetMap data from download.mapsforge.org), in color on black: forests, meadows, water, drinking water and springs, tracks and paths drawn differently.
+- Slopes: the followed route changes color with the grade (orange under 4 %, then redder at 8 % and 12 %). Without a route, the roads around you show their slopes too, using elevation data (SRTM, about 3 MB per 1° tile) downloaded from **Cartes hors ligne**.
+- Automatic map: shown 200 m before a turn and on climbs over 3 % (configurable in **Réglages**); a pass of the hand pins it, another one hides it. The volume keys zoom while the map is visible.
+- Touch-free quick menu: hand held = open, then validate the framed button; pass = next; double pass = close (volume down: next, long press: validate). It re-enables touch, picks a route (with a preview, nearest first), ends the ride or opens the full tile menu.
+- Screen profiles (replacing "Champs de l'écran"): tiles, order and visibility per profile, and four power modes (hidden; always, estimated without a sensor; always, sensor only; only when the sensor is sending).
 - A simulation mode (a virtual rider at 25 km/h) to check the announcements; simulated rides are not sent to Strava.
 
 None of this has been tested outdoors yet, and the map download could not be tested from the build environment.
