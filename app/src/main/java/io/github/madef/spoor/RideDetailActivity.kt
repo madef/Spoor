@@ -43,6 +43,8 @@ class RideDetailActivity : Activity() {
         }
         title = SimpleDateFormat("EEE d MMM · HH:mm", Locale.FRANCE).format(java.util.Date(s.startMs))
             .replaceFirstChar { it.uppercase() }
+        root.add(trackBox)
+        loadTrack(s.name)
         root.add(section((s.bike ?: "SORTIE").uppercase(Locale.FRANCE)))
         val r1 = row()
         r1.add(big(Fmt.km(s.distanceM), "distance"), 1f)
@@ -65,6 +67,53 @@ class RideDetailActivity : Activity() {
         if (strava.connected) root.add(button("Envoyer à Strava") { sendToStrava(s, strava) })
         root.add(button("Partager le GPX") { share(s) })
         root.add(button("Supprimer") { confirmDelete(s) })
+    }
+
+    private val trackBox by lazy { LinearLayout(this).apply { orientation = LinearLayout.VERTICAL } }
+    private var track: RideTrack? = null
+    private var mode = TrackMode.SLOPE
+    private lateinit var map: TrackMapView
+    private lateinit var profile: TrackProfileView
+    private lateinit var pointInfo: TextView
+
+    /** Carte et profil d'altitude de la sortie, lus en arrière-plan. */
+    private fun loadTrack(n: String) {
+        thread {
+            val t = TrackCache.get(this, n)
+            main.post {
+                if (isDestroyed || t == null) return@post
+                track = t
+                map = TrackMapView(this, interactive = false).apply {
+                    setOnClickListener {
+                        startActivity(Intent(this@RideDetailActivity, RideMapActivity::class.java)
+                            .putExtra(RideMapActivity.EXTRA_NAME, n).putExtra(RideMapActivity.EXTRA_MODE, mode.name))
+                    }
+                }
+                map.track = t
+                profile = TrackProfileView(this)
+                profile.track = t
+                pointInfo = text("", 13f).apply { alpha = 0.7f }
+                profile.onSelect = { i -> map.selected = i; pointInfo.text = if (i >= 0) t.describe(i) else "" }
+                applyMode()
+            }
+        }
+    }
+
+    private fun applyMode() {
+        val t = track ?: return
+        val c = t.coloring(mode)
+        map.coloring = c
+        profile.coloring = c
+        trackBox.removeAllViews()
+        (map.parent as? android.view.ViewGroup)?.removeView(map)
+        (profile.parent as? android.view.ViewGroup)?.removeView(profile)
+        (pointInfo.parent as? android.view.ViewGroup)?.removeView(pointInfo)
+        trackBox.addView(map, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260)))
+        trackBox.addView(text("Appui sur la carte : plein écran", 12f).apply { alpha = 0.6f })
+        trackBox.addView(trackModeChips(t, mode, dark = false) { mode = it; applyMode() }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        trackBox.addView(trackLegend(c, dark = false), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        trackBox.addView(profile, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(90)).apply { topMargin = dp(10) })
+        trackBox.addView(pointInfo)
     }
 
     private fun big(value: String, label: String): LinearLayout = column().apply {
@@ -112,6 +161,7 @@ class RideDetailActivity : Activity() {
             .setMessage("Elle disparaît de la liste. La copie dans Téléchargements/Spoor est conservée.")
             .setPositiveButton("Supprimer") { _, _ ->
                 Rides.delete(this, s.name)
+                RideTrack.dropThumbnail(this, s.name)
                 finish()
             }
             .setNegativeButton("Annuler", null)

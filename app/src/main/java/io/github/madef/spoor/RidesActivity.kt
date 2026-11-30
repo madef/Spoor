@@ -104,12 +104,29 @@ class RidesActivity : Activity() {
             return
         }
         val day = SimpleDateFormat("EEE d MMM yyyy · HH:mm", Locale.FRANCE)
+        val thumbs = mutableListOf<Pair<String, android.widget.ImageView>>()
         for (s in rides) {
             val bike = s.bike?.let { "$it · " } ?: ""
             val summary = "$bike${Fmt.km(s.distanceM)} · ${Fmt.duration(s.movingS)} · ${Fmt.int(s.gainM)} m D+ · ${Fmt.dec(s.avgKmh)} km/h"
-            list.add(listItem(day.format(java.util.Date(s.startMs)).replaceFirstChar { it.uppercase() }, summary) {
+            val item = listItem(day.format(java.util.Date(s.startMs)).replaceFirstChar { it.uppercase() }, summary) {
                 startActivity(Intent(this, RideDetailActivity::class.java).putExtra("name", s.name))
-            })
+            }
+            val r = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+            val thumb = android.widget.ImageView(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+            r.addView(thumb, LinearLayout.LayoutParams(dp(76), dp(58)).apply { setMargins(0, 0, dp(12), 0) })
+            r.add(item, 1f)
+            r.setOnClickListener { item.performClick() }
+            list.add(r)
+            thumbs += s.name to thumb
+        }
+        // Vignettes des traces, une par une en arrière-plan (gardées en cache ensuite).
+        val w = dp(76); val h = dp(58)
+        thread {
+            for ((n, v) in thumbs) {
+                if (isDestroyed) break
+                val bmp = runCatching { RideTrack.thumbnail(this, n, w, h) }.getOrNull() ?: continue
+                main.post { if (!isDestroyed) v.setImageBitmap(bmp) }
+            }
         }
     }
 

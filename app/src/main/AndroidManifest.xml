@@ -157,6 +157,13 @@
             android:turnScreenOn="true" />
 
         <activity
+            android:name=".RideMapActivity"
+            android:exported="false"
+            android:label="Carte de la sortie"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:parentActivityName=".RideDetailActivity" />
+
+        <activity
             android:name=".RidesActivity"
             android:exported="false"
             android:label="Sorties"

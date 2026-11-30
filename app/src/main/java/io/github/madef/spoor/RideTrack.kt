@@ -1,0 +1,418 @@
+package io.github.madef.spoor
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.util.Xml
+import org.xmlpull.v1.XmlPullParser
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/** Couleur de la trace d'une sortie. */
+enum class TrackMode(val label: String) { SLOPE("Pente"), SPEED("Vitesse"), POWER("Puissance"), HEART("Cardio") }
+
+/**
+ * Trace complète d'une sortie enregistrée (GPX Spoor) : positions, altitude, temps et
+ * capteurs point par point, avec la pente et la vitesse lissées pour la carte et le profil.
+ */
+class RideTrack(
+    val lat: DoubleArray, val lon: DoubleArray, val ele: DoubleArray, val time: LongArray,
+    val power: IntArray, val hr: IntArray,
+) {
+    val size get() = lat.size
+    val cum = DoubleArray(size)
+    val lat0: Double
+    val lon0: Double
+    /** Position en mètres (est, nord) par rapport au centre de la trace. */
+    val x = DoubleArray(size)
+    val y = DoubleArray(size)
+    val halfW: Double
+    val halfH: Double
+
+    init {
+        for (i in 1 until size) cum[i] = cum[i - 1] + Geo.distance(lat[i - 1], lon[i - 1], lat[i], lon[i])
+        lat0 = if (size > 0) (lat.min() + lat.max()) / 2 else 0.0
+        lon0 = if (size > 0) (lon.min() + lon.max()) / 2 else 0.0
+        var w = 1.0; var h = 1.0
+        for (i in 0 until size) {
+            val (a, b) = Geo.toXY(lat0, lon0, lat[i], lon[i])
+            x[i] = a; y[i] = b
+            w = max(w, abs(a)); h = max(h, abs(b))
+        }
+        halfW = w; halfH = h
+    }
+
+    val lengthM get() = if (size > 0) cum[size - 1] else 0.0
+
+    /** Altitude pour le profil : celle du GPX, sinon le relief téléchargé, sinon rien (NaN). */
+    val profile: DoubleArray by lazy {
+        DoubleArray(size) { i -> if (!ele[i].isNaN()) ele[i] else Dem.elevation(lat[i], lon[i]) ?: Double.NaN }
+    }
+
+    /** Pente (%) sur ±50 m : le relief (plus régulier que l'altitude GPS) s'il est là, sinon le GPX. */
+    val grade: DoubleArray by lazy {
+        val dem = DoubleArray(size) { i -> Dem.elevation(lat[i], lon[i]) ?: Double.NaN }
+        val useDem = dem.count { !it.isNaN() } > size / 2
+        val e = if (useDem) dem else profile
+        val g = DoubleArray(size)
+        var a = 0; var b = 0
+        for (i in 0 until size) {
+            while (cum[i] - cum[a] > 50) a++
+            while (b < size - 1 && cum[b] - cum[i] < 50) b++
+            val d = cum[b] - cum[a]
+            g[i] = if (d > 30 && !e[a].isNaN() && !e[b].isNaN()) (e[b] - e[a]) / d * 100 else 0.0
+        }
+        g
+    }
+
+    /** Vitesse (km/h) sur ±5 s. */
+    val speed: DoubleArray by lazy {
+        val v = DoubleArray(size)
+        var a = 0; var b = 0
+        for (i in 0 until size) {
+            if (time[i] == 0L) continue
+            while (a < i && time[i] - time[a] > 5000) a++
+            while (b < size - 1 && time[b + 1] != 0L && time[b + 1] - time[i] <= 5000) b++
+            val dt = (time[b] - time[a]) / 1000.0
+            v[i] = if (dt > 0) (cum[b] - cum[a]) / dt * 3.6 else 0.0
+        }
+        v
+    }
+
+    fun has(mode: TrackMode) = when (mode) {
+        TrackMode.SLOPE -> true
+        TrackMode.SPEED -> time.count { it != 0L } > size / 2
+        TrackMode.POWER -> power.count { it >= 0 } > size / 10
+        TrackMode.HEART -> hr.count { it > 0 } > size / 10
+    }
+
+    class Coloring(val colors: IntArray, val legend: List<Pair<Int, String>>)
+
+    fun coloring(mode: TrackMode): Coloring {
+        if (mode == TrackMode.SLOPE) {
+            val c = IntArray(size) { Dem.slopeColor(grade[it]).takeIf { _ -> grade[it] > 0 } ?: Dem.FLAT }
+            return Coloring(c, listOf(Dem.FLAT to "< 4 %", Dem.SLOPE_4 to "4–8 %", Dem.SLOPE_8 to "8–12 %", Dem.SLOPE_12 to "> 12 %"))
+        }
+        val raw = DoubleArray(size) {
+            when (mode) {
+                TrackMode.SPEED -> speed[it]
+                TrackMode.POWER -> power[it].toDouble()
+                else -> hr[it].toDouble()
+            }
+        }
+        // Quatre classes selon les quartiles de la sortie, du jaune au rouge.
+        val valid = raw.filter { it > 0 }.sorted()
+        val unit = when (mode) { TrackMode.SPEED -> "km/h"; TrackMode.POWER -> "W"; else -> "bpm" }
+        if (valid.isEmpty()) return Coloring(IntArray(size) { DIM }, emptyList())
+        val q = listOf(0.25, 0.5, 0.75).map { valid[(it * (valid.size - 1)).toInt()] }
+        val c = IntArray(size) { i ->
+            val v = raw[i]
+            when {
+                v <= 0 -> DIM
+                v < q[0] -> SCALE[0]
+                v < q[1] -> SCALE[1]
+                v < q[2] -> SCALE[2]
+                else -> SCALE[3]
+            }
+        }
+        val f = { v: Double -> "%.0f".format(v) }
+        return Coloring(c, listOf(
+            SCALE[0] to "< ${f(q[0])} $unit", SCALE[1] to "${f(q[0])}–${f(q[1])}",
+            SCALE[2] to "${f(q[1])}–${f(q[2])}", SCALE[3] to "> ${f(q[2])}",
+        ))
+    }
+
+    /** Résumé du point [i], pour l'affichage au toucher. */
+    fun describe(i: Int): String {
+        val parts = mutableListOf("km ${"%.1f".format(Locale.FRANCE, cum[i] / 1000)}")
+        if (!profile[i].isNaN()) parts += "${profile[i].toInt()} m"
+        parts += "pente ${grade[i].toInt()} %"
+        if (time[i] != 0L) parts += "${"%.1f".format(Locale.FRANCE, speed[i])} km/h"
+        if (power[i] >= 0) parts += "${power[i]} W"
+        if (hr[i] > 0) parts += "${hr[i]} bpm"
+        return parts.joinToString(" · ")
+    }
+
+    companion object {
+        val DIM = Color.rgb(0x5A, 0x50, 0x48)
+        val SCALE = intArrayOf(Color.rgb(0xFF, 0xD0, 0x4A), Color.rgb(0xFF, 0x8A, 0x1F), Color.rgb(0xE8, 0x23, 0x1A), Color.rgb(0xFF, 0x1A, 0x6A))
+
+        fun load(f: File): RideTrack? = runCatching {
+            val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+            val la = ArrayList<Double>(); val lo = ArrayList<Double>(); val el = ArrayList<Double>()
+            val ti = ArrayList<Long>(); val pw = ArrayList<Int>(); val hr = ArrayList<Int>()
+            var e = Double.NaN; var t = 0L; var p = -1; var h = 0
+            var inPt = false; var tag = ""
+            val parser = Xml.newPullParser()
+            f.inputStream().buffered().use { input ->
+                parser.setInput(input, "UTF-8")
+                while (true) {
+                    when (parser.next()) {
+                        XmlPullParser.END_DOCUMENT -> break
+                        XmlPullParser.START_TAG -> {
+                            tag = parser.name.substringAfter(':')
+                            if (tag == "trkpt") {
+                                inPt = true
+                                la += parser.getAttributeValue(null, "lat")?.toDoubleOrNull() ?: 0.0
+                                lo += parser.getAttributeValue(null, "lon")?.toDoubleOrNull() ?: 0.0
+                                e = Double.NaN; t = 0L; p = -1; h = 0
+                            }
+                        }
+                        XmlPullParser.TEXT -> if (inPt) {
+                            val v = parser.text.trim()
+                            if (v.isNotEmpty()) when (tag) {
+                                "ele" -> e = v.toDoubleOrNull() ?: Double.NaN
+                                "time" -> t = runCatching { iso.parse(v)?.time }.getOrNull() ?: 0L
+                                "power" -> p = v.toIntOrNull() ?: -1
+                                "hr" -> h = v.toIntOrNull() ?: 0
+                            }
+                        }
+                        XmlPullParser.END_TAG -> {
+                            if (parser.name.substringAfter(':') == "trkpt") {
+                                inPt = false
+                                el += e; ti += t; pw += p; hr += h
+                            }
+                            tag = ""
+                        }
+                    }
+                }
+            }
+            RideTrack(la.toDoubleArray(), lo.toDoubleArray(), el.toDoubleArray(), ti.toLongArray(), pw.toIntArray(), hr.toIntArray())
+        }.getOrNull()?.takeIf { it.size >= 2 }
+
+        /**
+         * Vignette de la trace (pente en couleur, fond noir), gardée en cache : la lire demande
+         * de parcourir tout le GPX. Hors du fil principal.
+         */
+        fun thumbnail(context: Context, name: String, wPx: Int, hPx: Int): Bitmap? {
+            Dem.init(context)
+            val dir = File(context.cacheDir, "vignettes").apply { mkdirs() }
+            val f = File(dir, "$name.png")
+            if (f.isFile) android.graphics.BitmapFactory.decodeFile(f.path)?.let { return it }
+            val gpx = Rides.file(context, name) ?: return null
+            val t = load(gpx) ?: return null
+            val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.drawColor(Color.BLACK)
+            val pad = min(wPx, hPx) * 0.12f
+            val k = min((wPx - 2 * pad) / (2 * t.halfW), (hPx - 2 * pad) / (2 * t.halfH))
+            val colors = t.coloring(TrackMode.SLOPE).colors
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = max(2f, wPx / 50f); strokeCap = Paint.Cap.ROUND }
+            val step = max(1, t.size / 300)
+            var i = 0
+            while (i + step < t.size) {
+                paint.color = colors[i + step]
+                c.drawLine((wPx / 2 + t.x[i] * k).toFloat(), (hPx / 2 - t.y[i] * k).toFloat(),
+                    (wPx / 2 + t.x[i + step] * k).toFloat(), (hPx / 2 - t.y[i + step] * k).toFloat(), paint)
+                i += step
+            }
+            runCatching { f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            return bmp
+        }
+
+        fun dropThumbnail(context: Context, name: String) { File(File(context.cacheDir, "vignettes"), "$name.png").delete() }
+    }
+}
+
+/** Carte d'une sortie : fond hors ligne (nord en haut) et trace colorée. Déplaçable et zoomable si [interactive]. */
+class TrackMapView(context: Context, private val interactive: Boolean) : android.view.View(context) {
+
+    var track: RideTrack? = null
+        set(v) { field = v; fitted = false; invalidate() }
+    var coloring: RideTrack.Coloring? = null
+        set(v) { field = v; invalidate() }
+    var selected = -1
+        set(v) { field = v; invalidate() }
+    var onSelect: (Int) -> Unit = {}
+
+    private var cx = 0.0 // centre de la vue, en mètres par rapport au centre de la trace
+    private var cy = 0.0
+    private var mpp = 10.0 // mètres par pixel
+    private var fitted = false
+    private val d = resources.displayMetrics.density
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 12 * d }
+    private val refresh: () -> Unit = { postInvalidate() }
+
+    init {
+        setBackgroundColor(Color.BLACK)
+        OfflineMaps.Tiles.init(context)
+    }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); Hub.addDataListener(refresh) }
+    override fun onDetachedFromWindow() { Hub.removeDataListener(refresh); super.onDetachedFromWindow() }
+
+    private fun fit() {
+        val t = track ?: return
+        if (width == 0 || height == 0) return
+        cx = 0.0; cy = 0.0
+        mpp = max(t.halfW * 2 / (width * 0.86), t.halfH * 2 / (height * 0.86)).coerceAtLeast(1.0)
+        fitted = true
+    }
+
+    private fun sx(i: Int, t: RideTrack) = (width / 2 + (t.x[i] - cx) / mpp).toFloat()
+    private fun sy(i: Int, t: RideTrack) = (height / 2 - (t.y[i] - cy) / mpp).toFloat()
+
+    override fun onDraw(c: Canvas) {
+        val t = track ?: return
+        if (!fitted) fit()
+        val cLat = t.lat0 + cy / 111_320.0
+        val cLon = t.lon0 + cx / (111_320.0 * Math.cos(Math.toRadians(t.lat0)))
+        OfflineMaps.Tiles.draw(c, cLat, cLon, 0.0, mpp, width / 2f, height / 2f, Math.hypot(width.toDouble(), height.toDouble()).toFloat())
+        val cols = coloring?.colors
+        // Liseré noir puis trace colorée, en sautant les points trop proches à l'écran.
+        val step = max(1, (t.size / 4000))
+        val path = Path()
+        path.moveTo(sx(0, t), sy(0, t))
+        var i = step
+        while (i < t.size) { path.lineTo(sx(i, t), sy(i, t)); i += step }
+        line.color = Color.BLACK; line.strokeWidth = 7 * d
+        c.drawPath(path, line)
+        line.strokeWidth = 4 * d
+        i = step
+        var prev = 0
+        while (i < t.size) {
+            line.color = cols?.getOrNull(i) ?: Dem.FLAT
+            c.drawLine(sx(prev, t), sy(prev, t), sx(i, t), sy(i, t), line)
+            prev = i; i += step
+        }
+        // Départ et arrivée.
+        dot.color = Color.WHITE
+        c.drawCircle(sx(0, t), sy(0, t), 6 * d, dot)
+        dot.color = Color.BLACK
+        c.drawCircle(sx(0, t), sy(0, t), 3 * d, dot)
+        val end = t.size - 1
+        dot.color = Color.WHITE
+        c.drawRect(sx(end, t) - 5 * d, sy(end, t) - 5 * d, sx(end, t) + 5 * d, sy(end, t) + 5 * d, dot)
+        if (selected in 0 until t.size) {
+            line.color = Color.WHITE; line.strokeWidth = 3 * d
+            c.drawCircle(sx(selected, t), sy(selected, t), 9 * d, line)
+        }
+        if (!OfflineMaps.Tiles.available) {
+            label.color = Color.argb(0xA0, 0xFF, 0xFF, 0xFF)
+            c.drawText("Pas de carte hors ligne pour cette région", 10 * d, height - 10 * d, label)
+        }
+        drawScale(c)
+    }
+
+    private fun drawScale(c: Canvas) {
+        val target = mpp * 80 * d
+        val steps = doubleArrayOf(50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0, 50000.0)
+        val m = steps.lastOrNull { it <= target } ?: steps[0]
+        val px = (m / mpp).toFloat()
+        val x1 = width - 12 * d; val y = height - 14 * d
+        line.color = Color.WHITE; line.strokeWidth = 2 * d
+        c.drawLine(x1 - px, y, x1, y, line)
+        label.color = Color.WHITE
+        val s = if (m >= 1000) "${(m / 1000).toInt()} km" else "${m.toInt()} m"
+        c.drawText(s, x1 - px / 2 - label.measureText(s) / 2, y - 5 * d, label)
+    }
+
+    private fun nearest(px: Float, py: Float): Int {
+        val t = track ?: return -1
+        var best = -1; var bd = (28 * d) * (28 * d)
+        for (i in 0 until t.size) {
+            val dx = sx(i, t) - px; val dy = sy(i, t) - py
+            val dd = dx * dx + dy * dy
+            if (dd < bd) { bd = dd; best = i }
+        }
+        return best
+    }
+
+    private val scaler = android.view.ScaleGestureDetector(context, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(det: android.view.ScaleGestureDetector): Boolean {
+            // Zoom autour du point entre les doigts.
+            val fx = det.focusX - width / 2; val fy = det.focusY - height / 2
+            val ax = cx + fx * mpp; val ay = cy - fy * mpp
+            mpp = (mpp / det.scaleFactor).coerceIn(0.5, 500.0)
+            cx = ax - fx * mpp; cy = ay + fy * mpp
+            invalidate(); return true
+        }
+    })
+
+    private val gestures = android.view.GestureDetector(context, object : android.view.GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: android.view.MotionEvent) = true
+        override fun onScroll(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, dx: Float, dy: Float): Boolean {
+            cx += dx * mpp; cy -= dy * mpp; invalidate(); return true
+        }
+        override fun onSingleTapUp(e: android.view.MotionEvent): Boolean {
+            val i = nearest(e.x, e.y)
+            selected = i
+            onSelect(i)
+            return true
+        }
+        override fun onDoubleTap(e: android.view.MotionEvent): Boolean { fit(); invalidate(); return true }
+    })
+
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        if (!interactive) return super.onTouchEvent(e)
+        scaler.onTouchEvent(e)
+        if (!scaler.isInProgress) gestures.onTouchEvent(e)
+        return true
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); fitted = false }
+}
+
+/** Profil d'altitude coloré comme la trace ; un appui choisit un point. */
+class TrackProfileView(context: Context) : android.view.View(context) {
+    var track: RideTrack? = null
+        set(v) { field = v; invalidate() }
+    var coloring: RideTrack.Coloring? = null
+        set(v) { field = v; invalidate() }
+    var selected = -1
+        set(v) { field = v; invalidate() }
+    var onSelect: (Int) -> Unit = {}
+
+    private val d = resources.displayMetrics.density
+    private val bar = Paint()
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11 * d; color = Color.GRAY }
+    private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = 2 * d }
+
+    override fun onDraw(c: Canvas) {
+        val t = track ?: return
+        val p = t.profile
+        val ok = p.filter { !it.isNaN() }
+        if (ok.isEmpty()) { c.drawText("Pas d'altitude pour cette sortie", 0f, height / 2f, text); return }
+        val lo = ok.min(); val hi = max(ok.max(), lo + 30)
+        val top = 14 * d
+        val cols = coloring?.colors
+        var j = 0
+        for (px in 0 until width) {
+            val m = t.lengthM * px / max(1, width - 1)
+            while (j < t.size - 1 && t.cum[j] < m) j++
+            val e = p[j]
+            if (e.isNaN()) continue
+            bar.color = cols?.getOrNull(j) ?: Dem.FLAT
+            val y = (height - (e - lo) / (hi - lo) * (height - top)).toFloat()
+            c.drawLine(px.toFloat(), y, px.toFloat(), height.toFloat(), bar)
+        }
+        c.drawText("altitude ${lo.toInt()} – ${ok.max().toInt()} m", 0f, 11 * d, text)
+        if (selected in 0 until t.size && t.lengthM > 0) {
+            val x = (t.cum[selected] / t.lengthM * width).toFloat()
+            c.drawLine(x, top, x, height.toFloat(), mark)
+        }
+    }
+
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        val t = track ?: return false
+        if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN || e.actionMasked == android.view.MotionEvent.ACTION_MOVE) {
+            parent?.requestDisallowInterceptTouchEvent(true)
+            val m = (e.x / width).coerceIn(0f, 1f) * t.lengthM
+            var i = t.cum.indexOfFirst { it >= m }
+            if (i < 0) i = t.size - 1
+            selected = i
+            onSelect(i)
+        }
+        return true
+    }
+}
