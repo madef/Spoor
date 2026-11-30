@@ -72,9 +72,9 @@ class StravaActivity : Activity() {
             isChecked = strava.autoUpload
             setOnCheckedChangeListener { _, c -> strava.autoUpload = c }
         })
-        connected.add(text("Pour éviter les sorties lancées par erreur, l'envoi automatique ne se fait que si la sortie dépasse ces deux seuils. Les autres restent dans Mes sorties, d'où tu peux les envoyer à la main.", 14f).apply { alpha = 0.7f })
+        connected.add(text("Pour éviter les sorties lancées par erreur, l'envoi automatique ne se fait que si la sortie dépasse ces seuils. Les autres restent dans Mes sorties, d'où tu peux les envoyer à la main.", 14f).apply { alpha = 0.7f })
         connected.add(choice("Distance minimale",
-            listOf("Aucune" to 0, "500 m" to 500, "1 km" to 1000, "2 km" to 2000, "5 km" to 5000, "10 km" to 10000),
+            listOf("Aucune" to 0, "10 m" to 10, "100 m" to 100, "500 m" to 500, "1 km" to 1000, "2 km" to 2000, "5 km" to 5000, "10 km" to 10000),
             strava.minDistanceM) { strava.minDistanceM = it })
         connected.add(choice("Temps en mouvement minimal",
             listOf("Aucun" to 0, "2 min" to 2, "5 min" to 5, "10 min" to 10, "15 min" to 15, "30 min" to 30),

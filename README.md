@@ -15,7 +15,7 @@
 | Proximity sensor gestures (single pass, hand held), touch lock | Tested on a phone |
 | Ride screen, GPS, GPX recording, configurable fields | Built, first outdoor test pending |
 | Auto-pause, battery log, wind and temperature, estimated power, barometer | Built, not yet validated |
-| Strava connection (bikes, weight, automatic upload above 1 km and 10 min of moving time, adjustable) | Built, not yet validated |
+| Strava connection (bikes, weight, automatic upload above 10 m ridden, minimum distance and time adjustable) | Built, not yet validated |
 | Garmin Varia radar | Pairing and display built; data decoding is a guess, to be checked on the real radar |
 | Rides screen (list, totals, details, no map) | Built, not yet validated |
 | Turn-by-turn navigation and offline maps | In progress on a separate branch (see below) |

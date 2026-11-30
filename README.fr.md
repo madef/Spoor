@@ -15,7 +15,7 @@
 | Gestes du capteur de proximité (passage simple, main posée), verrouillage du tactile | Testé sur téléphone |
 | Écran de sortie, GPS, enregistrement GPX, champs configurables | Fait, premier essai dehors à venir |
 | Pause automatique, relevé batterie, vent et température, puissance estimée, baromètre | Fait, pas encore validé |
-| Connexion Strava (vélos, poids, envoi automatique au-delà de 1 km et 10 min en mouvement, réglables) | Fait, pas encore validé |
+| Connexion Strava (vélos, poids, envoi automatique au-delà de 10 m parcourus, distance et temps minimum réglables) | Fait, pas encore validé |
 | Radar Garmin Varia | Appairage et affichage faits ; décodage des données supposé, à vérifier sur le vrai radar |
 | Écran « Sorties » (liste, totaux, détail, sans carte) | Fait, pas encore validé |
 | Navigation étape par étape et cartes hors ligne | En cours sur une branche séparée (voir plus bas) |
