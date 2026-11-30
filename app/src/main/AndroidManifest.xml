@@ -109,6 +109,12 @@
             android:parentActivityName=".RoutesActivity" />
 
         <activity
+            android:name=".KomootActivity"
+            android:exported="false"
+            android:label="Komoot"
+            android:parentActivityName=".RoutesActivity" />
+
+        <activity
             android:name=".StravaRoutesActivity"
             android:exported="false"
             android:label="Itinéraires Strava"

@@ -47,7 +47,7 @@ class RoutesActivity : Activity() {
                 startActivity(Intent(this, StravaActivity::class.java))
             }
         })
-        root.add(text("Komoot n'a pas d'API publique : dans Komoot, exporte le tour en GPX, puis importe le fichier ici.", 13f).apply { alpha = 0.6f })
+        root.add(button("Depuis mes tours Komoot") { startActivity(Intent(this, KomootActivity::class.java)) })
         status = root.add(text("", 14f)) as TextView
         list = root.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
         setContentView(ScrollView(this).apply { addView(root) })

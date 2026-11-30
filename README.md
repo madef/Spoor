@@ -16,6 +16,7 @@
 | Ride screen, GPS, GPX recording, configurable fields | Built, first outdoor test pending |
 | Auto-pause, battery log, wind and temperature, estimated power, barometer | Built, not yet validated |
 | Strava connection (bikes, weight, automatic upload above 10 m ridden, minimum distance and time adjustable) | Built, not yet validated |
+| Komoot connection (list of planned tours, import as route) — unofficial API | Built, not yet validated |
 | Garmin Varia radar | Pairing and display built; data decoding is a guess, to be checked on the real radar |
 | Rides screen (list, totals, details, no map) | Built, not yet validated |
 | Turn-by-turn navigation and offline maps | In progress on a separate branch (see below) |
@@ -104,7 +105,7 @@ Turn-by-turn navigation is being developed on the `claude/project-thread-3lajkq`
 
 What it is trying out:
 
-- Import routes from a GPX file or from your Strava routes. Komoot has no public API: export the tour as GPX in Komoot, then import the file.
+- Import routes from a GPX file, from your Strava routes, or from your Komoot planned tours. Komoot has no public API: Spoor uses the internal API of the Komoot apps (same method as KomootGPX), which Komoot may change or block at any time. The password is used once and not stored; the returned token is encrypted with the Android Keystore.
 - Turns inferred from the shape of the route (direction change over 35°, no street names), an alert 150 m before each turn, an off-route alert, reverse direction.
 - Offline maps downloaded per region or country (Mapsforge, OpenStreetMap data from download.mapsforge.org), in color on black: forests, meadows, water, drinking water and springs, tracks and paths drawn differently.
 - Slopes: the followed route changes color with the grade (orange under 4 %, then redder at 8 % and 12 %). Without a route, the roads around you show their slopes too, using elevation data (SRTM, about 3 MB per 1° tile) downloaded from **Cartes hors ligne**.
@@ -136,6 +137,7 @@ The main app has no third-party dependency: the interface is built in code (no X
 | `PowerEstimator.kt`, `Bikes.kt` | Estimated power, bikes |
 | `Wind.kt` | Open-Meteo wind and temperature |
 | `Strava.kt` | Strava OAuth, bikes, upload |
+| `Komoot.kt`, `KomootActivity.kt` | Komoot (unofficial API): login, planned tours, import |
 | `BatteryLogger.kt` | Battery log |
 | `Updater.kt` | Automatic update from the test release |
 

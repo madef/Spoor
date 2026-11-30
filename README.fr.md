@@ -15,6 +15,7 @@
 | Gestes du capteur de proximité (passage simple, main posée), verrouillage du tactile | Testé sur téléphone |
 | Écran de sortie, GPS, enregistrement GPX, champs configurables | Fait, premier essai dehors à venir |
 | Pause automatique, relevé batterie, vent et température, puissance estimée, baromètre | Fait, pas encore validé |
+| Connexion Komoot (liste des tours prévus, import en itinéraire), API non officielle | Fait, pas encore validé |
 | Connexion Strava (vélos, poids, envoi automatique au-delà de 10 m parcourus, distance et temps minimum réglables) | Fait, pas encore validé |
 | Radar Garmin Varia | Appairage et affichage faits ; décodage des données supposé, à vérifier sur le vrai radar |
 | Écran « Sorties » (liste, totaux, détail, sans carte) | Fait, pas encore validé |
@@ -104,7 +105,7 @@ La navigation étape par étape est développée sur la branche `claude/project-
 
 Ce qu'elle essaie :
 
-- Import d'itinéraires depuis un fichier GPX ou depuis vos itinéraires Strava. Komoot n'a pas d'API publique : exporter le tour en GPX dans Komoot, puis importer le fichier.
+- Import d'itinéraires depuis un fichier GPX, depuis vos itinéraires Strava ou depuis vos tours prévus Komoot. Komoot n'a pas d'API publique : Spoor utilise l'API interne des applis Komoot (même méthode que KomootGPX), que Komoot peut changer ou bloquer à tout moment. Le mot de passe sert une fois et n'est pas gardé ; le jeton renvoyé est chiffré par le Keystore Android.
 - Virages déduits de la forme du tracé (changement de direction de plus de 35°, sans noms de rue), alerte 150 m avant chaque virage, alerte hors tracé, sens inverse.
 - Cartes hors ligne téléchargées par région ou pays (Mapsforge, données OpenStreetMap de download.mapsforge.org), en couleur sur fond noir : forêts, prairies, eau, points d'eau et sources, pistes et sentiers distincts.
 - Pentes : le tracé suivi change de couleur selon la pente (orange sous 4 %, puis de plus en plus rouge à 8 % et 12 %). Sans itinéraire, les routes autour de soi montrent aussi leurs pentes, grâce au relief (SRTM, environ 3 Mo par dalle de 1°) à télécharger depuis **Cartes hors ligne**.
@@ -136,6 +137,7 @@ L'appli principale n'a aucune dépendance tierce : l'interface est construite en
 | `PowerEstimator.kt`, `Bikes.kt` | Puissance estimée, vélos |
 | `Wind.kt` | Vent et température Open-Meteo |
 | `Strava.kt` | OAuth Strava, vélos, envoi |
+| `Komoot.kt`, `KomootActivity.kt` | Komoot (API non officielle) : connexion, tours prévus, import |
 | `BatteryLogger.kt` | Relevé batterie |
 | `Updater.kt` | Mise à jour automatique depuis la release test |
 
