@@ -27,6 +27,7 @@
 - Barre d'état : précision GPS ou satellites, pause, capteurs, radar.
 - Bandeau radar vertical à droite quand un Varia est connecté (le vélo en bas, 150 m en haut, un point par véhicule).
 - Une zone carte s'affiche à la demande. Elle est vide dans cette version (« carte : bientôt »).
+- **Retour au premier plan** : si une autre appli recouvre l'écran de sortie pendant une sortie, Spoor revient au bout de 30 s (réglable, 0 = jamais), seulement écran allumé et déverrouillé, hors appel, et si aucun autre écran de Spoor n'est ouvert. Il faut autoriser « Afficher par-dessus les autres applis » (Réglages → Autorisations).
 - **Mode éco** : écran entièrement noir, puis Android éteint l'écran. Après un réveil, Spoor repasse en éco au bout de 10 s (réglable, 0 = jamais).
 
 ### Commandes sans toucher l'écran

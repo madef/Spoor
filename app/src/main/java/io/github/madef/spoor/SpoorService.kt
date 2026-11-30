@@ -174,6 +174,7 @@ class SpoorService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         Hub.serviceRunning = false
+        ReturnToRide.cancel()
         sensorManager?.unregisterListener(this)
         if (::gestures.isInitialized) gestures.cancel()
         if (::ble.isInitialized) ble.closeAll()

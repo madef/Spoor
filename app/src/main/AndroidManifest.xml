@@ -38,6 +38,9 @@
     <!-- Rallumer l'écran depuis le service (à accorder à la main depuis Android 14). -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
+    <!-- Remettre l'écran de sortie au premier plan pendant une sortie. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

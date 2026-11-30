@@ -83,6 +83,16 @@ class RideActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        ReturnToRide.onRideShown()
+    }
+
+    override fun onStop() {
+        if (!isFinishing) ReturnToRide.onRideHidden(this) else ReturnToRide.cancel()
+        super.onStop()
+    }
+
     override fun onPause() {
         Hub.removeDataListener(refresh)
         Hub.removeGestureListener(onGesture)

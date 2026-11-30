@@ -75,6 +75,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("lockAtStart", true)
         set(v) = prefs.edit().putBoolean("lockAtStart", v).apply()
 
+    /** Pendant une sortie, revenir à l'écran de sortie N secondes après l'avoir quitté (0 = jamais). */
+    var returnToRideS: Long
+        get() = prefs.getLong("returnToRideS", 30)
+        set(v) = prefs.edit().putLong("returnToRideS", v).apply()
+
     /** Après un réveil depuis l'éco, retour automatique en éco au bout de N secondes (0 = jamais). */
     var ecoReturnS: Long
         get() = prefs.getLong("ecoReturnS", 10)

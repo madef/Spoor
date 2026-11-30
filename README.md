@@ -27,6 +27,7 @@
 - Status bar: GPS accuracy or satellites, pause, sensors, radar.
 - Vertical radar strip on the right when a Varia radar is connected (bike at the bottom, 150 m at the top, one dot per vehicle).
 - A map area can be shown on demand. It is an empty placeholder in this version ("map: soon").
+- **Back to front**: if another app covers the ride screen during a ride, Spoor comes back after 30 s (adjustable, 0 = never), only with the screen on and unlocked, outside calls, and when no other Spoor screen is open. Needs the "Display over other apps" permission (Réglages → permissions).
 - **Eco mode**: fully black screen, then Android turns the screen off. After a wake-up, Spoor goes back to eco after 10 s (adjustable, 0 = never).
 
 ### Controls without touching the screen

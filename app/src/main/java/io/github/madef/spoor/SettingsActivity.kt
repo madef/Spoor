@@ -29,6 +29,12 @@ class SettingsActivity : Activity() {
         root.add(numberField("Retour en éco après un réveil (s, 0 = jamais)", settings.ecoReturnS, allowZero = true) {
             settings.ecoReturnS = it
         })
+        root.add(numberField("Revenir à l'écran de sortie quand une autre appli le recouvre, après (s, 0 = jamais)", settings.returnToRideS, allowZero = true) {
+            settings.returnToRideS = it
+        })
+        overlayItem = root.add(listItem("Autoriser le retour à l'écran de sortie", "") {
+            startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION).setData(Uri.parse("package:$packageName")))
+        }) as LinearLayout
 
         root.add(section("GESTES DU CAPTEUR DE PROXIMITÉ"))
         root.add(text("Passage simple : la main passe devant le capteur moins longtemps que la durée max d'un passage. " +
@@ -53,6 +59,17 @@ class SettingsActivity : Activity() {
         })
 
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private lateinit var overlayItem: LinearLayout
+
+    override fun onResume() {
+        super.onResume()
+        val ok = ReturnToRide.allowed(this)
+        (0 until overlayItem.childCount).map { overlayItem.getChildAt(it) }
+            .filterIsInstance<android.widget.TextView>().getOrNull(1)?.text =
+            if (ok) "Autorisé (« Afficher par-dessus les autres applis »)"
+            else "Non autorisé : touche ici puis active « Afficher par-dessus les autres applis ». Sans cela, Android bloque le retour."
     }
 
     private fun check(label: String, value: Boolean, save: (Boolean) -> Unit) = CheckBox(this).apply {
