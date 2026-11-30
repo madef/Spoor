@@ -39,9 +39,12 @@ class SettingsActivity : Activity() {
         root.add(section("NAVIGATION"))
         root.add(check("Rallumer l'écran à 150 m d'un virage et hors tracé", settings.navWake) { settings.navWake = it })
 
-        root.add(section("RADAR ET LUMIÈRE VARIA"))
-        startItem = root.add(listItem("Lumière au départ d'une sortie", startLabel()) { chooseStart() }) as LinearLayout
-        root.add(check("Proposer les modes clignotants (Jour, Nuit) dans le menu", settings.lightFlashModes) { settings.lightFlashModes = it })
+        if (settings.variaHasLight) {
+            root.add(section("LUMIÈRE VARIA"))
+            startItem = root.add(listItem("Lumière au départ d'une sortie", startLabel()) { chooseStart() }) as LinearLayout
+            root.add(check("Proposer les modes clignotants (Jour, Nuit) dans le menu", settings.lightFlashModes) { settings.lightFlashModes = it })
+        }
+        root.add(section("RADAR VARIA"))
         root.add(check("Bip à l'arrivée d'un véhicule (double bip s'il arrive vite)", settings.radarBeep) { settings.radarBeep = it })
         root.add(check("Vibration à l'arrivée d'un véhicule", settings.radarVibrate) { settings.radarVibrate = it })
         root.add(check("Rallumer l'écran quand un véhicule arrive vite", settings.radarWake) { settings.radarWake = it })

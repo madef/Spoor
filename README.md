@@ -18,7 +18,7 @@
 | Strava connection (bikes, weight, automatic upload above 10 m ridden, minimum distance and time adjustable) | Built, not yet validated |
 | Komoot connection (list of planned tours, import as route) — unofficial API | Built, not yet validated |
 | Garmin Varia radar | Built (V1 stream decoded after the open bike-radar-docs notes); not yet validated on the road |
-| Varia tail light control | Built (on/off and modes from the quick menu); command taken from notes on a RearVue 820, not yet validated on an RTL515 |
+| Varia tail light control | Only on models that expose it over Bluetooth (RearVue 820 per bike-radar-docs). The RTL515 does not (checked 2026-11-30: services 1800, 1801, 180a, 180f, 6a4e3200 only): its light is ANT+ only, so the light menu and settings stay hidden |
 | Rides screen (list, totals, details, no map) | Built, not yet validated |
 | Turn-by-turn navigation and offline maps | In progress on a separate branch (see below) |
 

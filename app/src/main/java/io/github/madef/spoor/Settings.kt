@@ -207,6 +207,11 @@ class Settings(context: Context) {
         get() = prefs.getInt("mapSpanM", 600)
         set(v) = prefs.edit().putInt("mapSpanM", v).apply()
 
+    /** Le Varia enregistré expose la commande de lumière en Bluetooth (le RTL515 ne le fait pas). */
+    var variaHasLight: Boolean
+        get() = prefs.getBoolean("variaHasLight", false)
+        set(v) = prefs.edit().putBoolean("variaHasLight", v).apply()
+
     /** Lumière Varia au départ d'une sortie : type de mode (voir LightMode), Éteinte par défaut. */
     var lightAtStart: String
         get() = prefs.getString("lightAtStart", LightMode.OFF.name)!!

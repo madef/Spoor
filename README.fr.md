@@ -18,7 +18,7 @@
 | Connexion Komoot (liste des tours prévus, import en itinéraire), API non officielle | Fait, pas encore validé |
 | Connexion Strava (vélos, poids, envoi automatique au-delà de 10 m parcourus, distance et temps minimum réglables) | Fait, pas encore validé |
 | Radar Garmin Varia | Fait (flux V1 décodé d'après les notes libres bike-radar-docs) ; pas encore validé sur la route |
-| Lumière du Varia | Faite (marche/arrêt et modes depuis le menu rapide) ; commande relevée sur un RearVue 820, pas encore validée sur un RTL515 |
+| Lumière du Varia | Seulement sur les modèles qui l'exposent en Bluetooth (RearVue 820 d'après bike-radar-docs). Le RTL515 ne le fait pas (vérifié le 30/11/2026 : services 1800, 1801, 180a, 180f, 6a4e3200 seulement) : sa lumière n'est pilotable qu'en ANT+, le menu et les réglages lumière restent donc masqués |
 | Écran « Sorties » (liste, totaux, détail, sans carte) | Fait, pas encore validé |
 | Navigation étape par étape et cartes hors ligne | En cours sur une branche séparée (voir plus bas) |
 
