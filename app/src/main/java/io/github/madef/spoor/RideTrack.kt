@@ -118,7 +118,7 @@ class RideTrack(
     /** Puissance estimée moyenne en mouvement. */
     fun averagePowerEst(): Int? = powerEst.filter { it > 0 }.takeIf { it.isNotEmpty() }?.average()?.toInt()
 
-    fun has(mode: TrackMode) = when (mode) {
+    fun has(mode: TrackMode): Boolean = when (mode) {
         TrackMode.SLOPE -> true
         TrackMode.SPEED -> time.count { it != 0L } > size / 2
         TrackMode.POWER -> power.count { it >= 0 } > size / 10
