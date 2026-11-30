@@ -46,18 +46,18 @@ class MainActivity : Activity() {
             HomeTile(R.drawable.ic_offline, "Cartes hors ligne", { mapsStatus() }) { startActivity(Intent(this, MapsActivity::class.java)) },
             HomeTile(R.drawable.ic_tiles, "Profils d'écran", { "Utilisé : " + settings.activeProfile.name }) { startActivity(Intent(this, ProfilesActivity::class.java)) },
             HomeTile(R.drawable.ic_sensor, "Capteurs", { sensorsStatus() }) { startActivity(Intent(this, SensorsActivity::class.java)) },
-            HomeTile(R.drawable.ic_bike, "Vélos et cycliste", { settings.bikes.size.let { n -> if (n == 0) "Aucun vélo" else "$n vélo" + (if (n > 1) "s" else "") + ", choisi selon les capteurs" } }) { startActivity(Intent(this, BikesActivity::class.java)) },
-            HomeTile(R.drawable.ic_strava, "Strava", { "Connexion, vélos, envoi des sorties" }) { startActivity(Intent(this, StravaActivity::class.java)) },
-            HomeTile(R.drawable.ic_gear, "Réglages", { "Écran, gestes, carte automatique" }) { startActivity(Intent(this, SettingsActivity::class.java)) },
+            HomeTile(R.drawable.ic_bike, "Vélos et cycliste", { settings.bikes.size.let { n -> if (n == 0) "Aucun vélo" else "$n vélo" + (if (n > 1) "s" else "") } }) { startActivity(Intent(this, BikesActivity::class.java)) },
+            HomeTile(R.drawable.ic_strava, "Strava", { "Envoi des sorties" }) { startActivity(Intent(this, StravaActivity::class.java)) },
+            HomeTile(R.drawable.ic_gear, "Réglages", { "Écran, gestes, carte" }) { startActivity(Intent(this, SettingsActivity::class.java)) },
             HomeTile(R.drawable.ic_update, "Mise à jour", { "Version ${versionName()}" }) { Updater.check(this, quiet = false) },
-            HomeTile(R.drawable.ic_diag, "Diagnostic", { "Journal, gestes, valeurs brutes" }) {
+            HomeTile(R.drawable.ic_diag, "Diagnostic", { "Journal et capteurs" }) {
                 if (ensurePermissions()) startActivity(Intent(this, RideTestActivity::class.java))
             },
         )
         tiles.chunked(2).forEach { pair ->
             val r = row()
-            pair.forEach { r.add(buildTile(it), 1f) }
-            if (pair.size == 1) r.add(android.view.View(this), 1f)
+            pair.forEach { r.addView(buildTile(it), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)) }
+            if (pair.size == 1) r.addView(android.view.View(this), LinearLayout.LayoutParams(0, 0, 1f))
             grid.add(r)
         }
 
@@ -100,12 +100,12 @@ class MainActivity : Activity() {
             imageTintList = android.content.res.ColorStateList.valueOf(fg)
         }, LinearLayout.LayoutParams(dp(32), dp(32)))
         box.addView(text(t.title, 16f, true).apply { setPadding(0, dp(10), 0, 0) })
-        val st = text("", 13f).apply { alpha = 0.7f }
+        val st = text("", 13f).apply { alpha = 0.7f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
         box.addView(st)
         tileStatus += st to t.status
         return android.widget.FrameLayout(this).apply {
             setPadding(dp(4), dp(4), dp(4), dp(4))
-            addView(box, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, dp(124)))
+            addView(box, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT))
         }
     }
 
@@ -125,7 +125,7 @@ class MainActivity : Activity() {
         val s = settings.sensors
         if (s.isEmpty()) return "Aucun capteur"
         val on = s.count { Hub.deviceStatus[it.address].let { st -> st != null && (st.startsWith("connecté") || st.startsWith("reçoit")) } }
-        return "${s.size} enregistré" + (if (s.size > 1) "s" else "") + if (Hub.serviceRunning) ", $on connecté" + (if (on > 1) "s" else "") else ""
+        return if (Hub.serviceRunning) "$on sur ${s.size} connecté" + (if (on > 1) "s" else "") else "${s.size} enregistré" + (if (s.size > 1) "s" else "")
     }
 
     private fun updateStatus() {
