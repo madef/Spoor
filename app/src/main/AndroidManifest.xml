@@ -124,10 +124,16 @@
             android:parentActivityName=".MainActivity" />
 
         <activity
-            android:name=".FieldsActivity"
+            android:name=".ProfilesActivity"
             android:exported="false"
-            android:label="Champs de l’écran"
+            android:label="Profils d’écran"
             android:parentActivityName=".MainActivity" />
+
+        <activity
+            android:name=".ProfileActivity"
+            android:exported="false"
+            android:label="Profil d’écran"
+            android:parentActivityName=".ProfilesActivity" />
 
         <activity
             android:name=".RideActivity"

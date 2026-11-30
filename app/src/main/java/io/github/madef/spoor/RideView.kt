@@ -166,7 +166,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
     }
 
     private fun tileFor(f: Field): Tile = when (f) {
-        Field.POWER -> if (Hub.power.activeWithin(60_000) || !Hub.powerEst.activeWithin(60_000)) {
+        Field.POWER -> if (Hub.power.activeWithin(60_000) || settings.activeProfile.power != PowerMode.ALWAYS_ESTIMATED || !Hub.powerEst.activeWithin(60_000)) {
             Tile("PUISSANCE 3 S", fmt(if (Hub.power.fresh) Hub.power.rolling(3000) else null, 0), "W",
                 Hub.power.average()?.let { "moy ${fmt(it, 0)}" })
         } else {

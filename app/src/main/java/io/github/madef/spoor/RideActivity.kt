@@ -186,7 +186,12 @@ class RideActivity : Activity() {
             FullMenuView.Tile(R.drawable.ic_route, "Itinéraires", Navigator.route?.name ?: "Aucun suivi") { go(RoutesActivity::class.java) },
             FullMenuView.Tile(R.drawable.ic_map, "Carte", if (view.mapShown) "Épinglée" else "Automatique") { setMap(!view.mapShown); fullMenu.close() },
             FullMenuView.Tile(R.drawable.ic_offline, "Cartes hors ligne", "Régions et relief") { go(MapsActivity::class.java) },
-            FullMenuView.Tile(R.drawable.ic_tiles, "Champs de l'écran") { go(FieldsActivity::class.java) },
+            FullMenuView.Tile(R.drawable.ic_tiles, "Profil : " + settings.activeProfile.name, "Appui : profil suivant") {
+                val l = settings.profiles
+                val i = l.indexOfFirst { it.id == settings.activeProfile.id }
+                settings.activeProfileId = l[(i + 1) % l.size].id
+                openFullMenu(); view.invalidate()
+            },
             FullMenuView.Tile(R.drawable.ic_sensor, "Capteurs") { go(SensorsActivity::class.java) },
             FullMenuView.Tile(R.drawable.ic_gear, "Réglages") { go(SettingsActivity::class.java) },
             FullMenuView.Tile(R.drawable.ic_eye, "Éco", "Écran noir") { fullMenu.close(); setEco(true) },

@@ -16,6 +16,9 @@ object Kinds {
 
 /** Réglages et capteurs, stockés dans les SharedPreferences. */
 class Settings(context: Context) {
+    private companion object {
+        @Volatile var cache: Pair<String, List<Profile>>? = null
+    }
     private val prefs = context.applicationContext.getSharedPreferences("spoor", Context.MODE_PRIVATE)
 
     var sensors: List<SavedSensor>
@@ -80,21 +83,69 @@ class Settings(context: Context) {
         get() = prefs.getLong("ecoReturnS", 10)
         set(v) = prefs.edit().putLong("ecoReturnS", v).apply()
 
-    /** Ordre et visibilité des champs de l'écran de sortie. */
+    /** Champs du profil actif (ordre et visibilité). */
     var fields: List<FieldSetting>
+        get() = activeProfile.fields
+        set(v) { activeProfile.let { saveProfile(it.copy(fields = v)) } }
+
+    /** Anciens champs (avant les profils), repris dans le premier profil. */
+    private fun legacyFields(): List<FieldSetting> {
+        val raw = prefs.getString("fields", null) ?: return FieldDefaults.list
+        return parseFields(raw)
+    }
+
+    private fun parseFields(raw: String): List<FieldSetting> {
+        val parsed = raw.split(",").mapNotNull { item ->
+            val parts = item.split(":")
+            val f = Field.entries.firstOrNull { it.name == parts.getOrNull(0) } ?: return@mapNotNull null
+            val v = Visibility.entries.firstOrNull { it.name == parts.getOrNull(1) } ?: Visibility.ALWAYS
+            FieldSetting(f, v)
+        }.distinctBy { it.field }
+        // Ajoute les champs apparus dans une version plus récente.
+        val missing = FieldDefaults.list.filter { d -> parsed.none { it.field == d.field } }.map { it.copy(visibility = Visibility.HIDDEN) }
+        return parsed + missing
+    }
+
+    private fun fieldsString(l: List<FieldSetting>) = l.joinToString(",") { "${it.field.name}:${it.visibility.name}" }
+
+    /** Profils d'écran. */
+    var profiles: List<Profile>
         get() {
-            val raw = prefs.getString("fields", null) ?: return FieldDefaults.list
-            val parsed = raw.split(",").mapNotNull { item ->
-                val parts = item.split(":")
-                val f = Field.entries.firstOrNull { it.name == parts.getOrNull(0) } ?: return@mapNotNull null
-                val v = Visibility.entries.firstOrNull { it.name == parts.getOrNull(1) } ?: Visibility.ALWAYS
-                FieldSetting(f, v)
-            }
-            // Ajoute les champs apparus dans une version plus récente.
-            val missing = FieldDefaults.list.filter { d -> parsed.none { it.field == d.field } }
-            return parsed + missing
+            val raw = prefs.getString("profiles", null)
+            if (raw == null) return ProfileDefaults.all(legacyFields())
+            cache?.let { if (it.first == raw) return it.second }
+            val arr = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return ProfileDefaults.all(legacyFields())
+            val l = (0 until arr.length()).map { arr.getJSONObject(it) }.map { o ->
+                Profile(o.getString("id"), o.getString("name"), parseFields(o.getString("fields")),
+                    PowerMode.entries.firstOrNull { it.name == o.optString("power") } ?: PowerMode.ALWAYS_ESTIMATED)
+            }.ifEmpty { ProfileDefaults.all(legacyFields()) }
+            cache = raw to l
+            return l
         }
-        set(v) = prefs.edit().putString("fields", v.joinToString(",") { "${it.field.name}:${it.visibility.name}" }).apply()
+        set(v) {
+            val arr = org.json.JSONArray()
+            v.forEach { arr.put(org.json.JSONObject().put("id", it.id).put("name", it.name).put("fields", fieldsString(it.fields)).put("power", it.power.name)) }
+            prefs.edit().putString("profiles", arr.toString()).apply()
+        }
+
+    var activeProfileId: String
+        get() = prefs.getString("activeProfile", null) ?: "p1"
+        set(v) = prefs.edit().putString("activeProfile", v).apply()
+
+    val activeProfile: Profile
+        get() = profiles.let { l -> l.firstOrNull { it.id == activeProfileId } ?: l.first() }
+
+    fun saveProfile(p: Profile) {
+        val l = profiles
+        profiles = if (l.any { it.id == p.id }) l.map { if (it.id == p.id) p else it } else l + p
+    }
+
+    fun deleteProfile(id: String) {
+        val l = profiles.filter { it.id != id }
+        if (l.isEmpty()) return
+        profiles = l
+        if (activeProfileId == id) activeProfileId = l.first().id
+    }
 
     /** Pause automatique quand on s'arrête. */
     var autoPause: Boolean
