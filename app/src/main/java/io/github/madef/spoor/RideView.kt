@@ -20,8 +20,50 @@ class RideView(context: Context, private val settings: Settings) : View(context)
 
     var eco = false
         set(v) { field = v; invalidate() }
+    /** Carte épinglée par un passage de main (ou le bouton Carte). */
     var mapShown = false
         set(v) { field = v; invalidate() }
+    /** Carte automatique refusée par un passage de main, jusqu'à la fin de la montée ou du virage. */
+    var autoDismissed = false
+    /** Échelle de la carte : largeur couverte, réglée par les boutons volume. */
+    var mapSpanM = settings.mapSpanM.toDouble()
+        set(v) { field = v; invalidate() }
+
+    /** Vrai si une montée ou un virage proche demande la carte en ce moment. */
+    fun autoMapWanted(): Boolean {
+        if (settings.autoMapTurns && Navigator.active && !Navigator.offRoute) {
+            val d = Navigator.distToNext()
+            val t = Navigator.nextTurn()
+            if (d != null && t != null && t.kind != TurnKind.ARRIVE && d <= settings.autoMapTurnM) return true
+        }
+        if (settings.autoMapClimbs && Navigator.hasFix) {
+            val pct = settings.autoMapClimbPct.toFloat()
+            val r = Navigator.route
+            if (r != null && !Navigator.offRoute) {
+                if (r.climbAhead(Navigator.alongM, 150.0, pct) != null) return true
+            } else {
+                // Sans itinéraire : relief devant soi, dans le sens de marche.
+                val h = Navigator.heading
+                if (h != null) {
+                    val lat = Navigator.posLat; val lon = Navigator.posLon
+                    val e0 = Dem.elevation(lat, lon)
+                    val ahead = 120.0
+                    val dLat = ahead * Math.cos(Math.toRadians(h)) / 111_320.0
+                    val dLon = ahead * Math.sin(Math.toRadians(h)) / (111_320.0 * Math.cos(Math.toRadians(lat)))
+                    val e1 = Dem.elevation(lat + dLat, lon + dLon)
+                    if (e0 != null && e1 != null && (e1 - e0) / ahead * 100 >= pct) return true
+                }
+            }
+        }
+        return false
+    }
+
+    /** Carte visible : épinglée, ou demandée automatiquement et pas refusée. */
+    fun mapVisible(): Boolean {
+        val auto = autoMapWanted()
+        if (!auto) autoDismissed = false
+        return mapShown || (auto && !autoDismissed)
+    }
     var touchLocked = false
         set(v) { field = v; invalidate() }
 
@@ -94,18 +136,11 @@ class RideView(context: Context, private val settings: Settings) : View(context)
 
         // Zone carte (à la demande).
         var contentBottom = bottom
-        if (mapShown) {
-            val mapTop = top + (bottom - top) * (if (Navigator.active) 0.40f else 0.52f)
+        if (mapVisible()) {
+            val mapTop = top + (bottom - top) * (if (Navigator.active) 0.40f else 0.45f)
             val r = RectF(left, mapTop, right, bottom)
-            if (Navigator.active) {
-                nav.drawMap(canvas, r)
-            } else {
-                canvas.drawRoundRect(r, dp(10f), dp(10f), linePaint)
-                labelPaint.textSize = dp(13f)
-                labelPaint.textAlign = Paint.Align.CENTER
-                canvas.drawText("AUCUN ITINÉRAIRE SUIVI", r.centerX(), r.centerY(), labelPaint)
-                labelPaint.textAlign = Paint.Align.LEFT
-            }
+            nav.climbPct = settings.autoMapClimbPct.toFloat()
+            nav.drawMap(canvas, r, mapSpanM)
             contentBottom = mapTop - dp(12f)
         }
 

@@ -89,8 +89,6 @@ object Navigator {
     }
 
     private fun update(lat: Double, lon: Double, bearing: Double?) {
-        val r = route ?: return
-        if (r.size < 2) return
         // Cap : celui du GPS s'il est fourni, sinon calculé entre deux positions assez éloignées.
         if (bearing != null) heading = bearing
         else if (prevAt != 0L && Geo.distance(prevLat, prevLon, lat, lon) > 4) heading = Geo.bearing(prevLat, prevLon, lat, lon)
@@ -98,6 +96,9 @@ object Navigator {
             prevLat = lat; prevLon = lon; prevAt = SystemClock.elapsedRealtime()
         }
         posLat = lat; posLon = lon; hasFix = true
+        // Sans itinéraire, la position et le cap servent quand même à la carte.
+        val r = route ?: return Hub.notifyData()
+        if (r.size < 2) return Hub.notifyData()
 
         // Projection : fenêtre autour de la dernière position, sinon tout le tracé.
         var best = project(r, lat, lon, if (segIndex < 0) 0 else max(0, segIndex - 30), if (segIndex < 0) r.size - 2 else min(r.size - 2, segIndex + 400))

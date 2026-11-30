@@ -17,12 +17,19 @@ import kotlin.concurrent.thread
  */
 class MapsActivity : Activity() {
 
+    companion object {
+        /** Téléchargement de relief en cours (chemin de la carte), et nombre de dalles faites. */
+        @Volatile private var reliefJob: String? = null
+        @Volatile private var reliefDone = 0
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private lateinit var installedBox: LinearLayout
     private lateinit var catalogBox: LinearLayout
     private lateinit var catalogTitle: TextView
     private lateinit var wifiOnly: CheckBox
     private var path = ""
+    private val bboxes = HashMap<String, List<Pair<Int, Int>>>()
     private val refresher = object : Runnable {
         override fun run() { renderInstalled(); main.postDelayed(this, 3000) }
     }
@@ -59,14 +66,57 @@ class MapsActivity : Activity() {
         val pending = OfflineMaps.pending(this)
         if (maps.isEmpty() && pending.isEmpty()) installedBox.add(text("Aucune carte pour l'instant.", 15f))
         maps.forEach { m ->
-            installedBox.add(listItem(m.name.replaceFirstChar { it.uppercase() }, "${m.sizeMb} Mo · appui pour supprimer") {
-                AlertDialog.Builder(this).setTitle("Supprimer la carte « ${m.name} » ?")
-                    .setMessage("Il faudra la retélécharger pour l'utiliser.")
-                    .setPositiveButton("Supprimer") { _, _ -> OfflineMaps.delete(this, m); renderInstalled() }
-                    .setNegativeButton("Annuler", null).show()
-            })
+            val tiles = reliefTiles(m)
+            val have = tiles.count { (la, lo) -> Dem.has(la, lo) }
+            val relief = when {
+                reliefJob == m.file.path -> "relief : téléchargement $reliefDone/${tiles.size}"
+                tiles.isEmpty() -> "relief inconnu"
+                have >= tiles.size -> "relief installé"
+                else -> "relief $have/${tiles.size}, appui pour le télécharger"
+            }
+            installedBox.add(listItem(m.name.replaceFirstChar { it.uppercase() }, "${m.sizeMb} Mo · $relief") { mapActions(m, tiles) })
         }
         pending.forEach { p -> installedBox.add(text("${p.name} : ${p.status}, ${p.percent} %", 15f)) }
+    }
+
+    private fun reliefTiles(m: OfflineMaps.MapEntry): List<Pair<Int, Int>> = bboxes.getOrPut(m.file.path) {
+        OfflineMaps.Tiles.bounds(m)?.let { b -> Dem.tilesFor(b[0], b[1], b[2], b[3]) } ?: emptyList()
+    }
+
+    private fun mapActions(m: OfflineMaps.MapEntry, tiles: List<Pair<Int, Int>>) {
+        val missing = tiles.filterNot { (la, lo) -> Dem.has(la, lo) }
+        val items = mutableListOf<String>()
+        if (missing.isNotEmpty() && reliefJob == null) items += "Télécharger le relief (${missing.size} dalles, environ ${missing.size * 3} Mo sur le téléphone)"
+        items += "Supprimer la carte"
+        items += "Annuler"
+        AlertDialog.Builder(this).setTitle(m.name.replaceFirstChar { it.uppercase() })
+            .setItems(items.toTypedArray()) { _, i ->
+                when {
+                    items[i].startsWith("Télécharger") -> downloadRelief(m, missing)
+                    items[i] == "Supprimer la carte" -> AlertDialog.Builder(this).setTitle("Supprimer la carte « ${m.name} » ?")
+                        .setMessage("Il faudra la retélécharger pour l'utiliser. Le relief reste sur le téléphone.")
+                        .setPositiveButton("Supprimer") { _, _ -> OfflineMaps.delete(this, m); renderInstalled() }
+                        .setNegativeButton("Annuler", null).show()
+                }
+            }.show()
+    }
+
+    /** Le relief sert à colorer les pentes. Chaque dalle pèse 7 à 25 Mo à télécharger. */
+    private fun downloadRelief(m: OfflineMaps.MapEntry, missing: List<Pair<Int, Int>>) {
+        reliefJob = m.file.path; reliefDone = 0
+        renderInstalled()
+        thread {
+            var err: String? = null
+            for ((la, lo) in missing) {
+                try { Dem.download(la, lo) } catch (e: Exception) { err = e.message; Hub.log("Relief : ${e.message}"); break }
+                reliefDone++
+            }
+            main.post {
+                reliefJob = null
+                renderInstalled()
+                android.widget.Toast.makeText(this, if (err == null) "Relief installé" else "Relief interrompu : $err", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun openCatalog(p: String) {

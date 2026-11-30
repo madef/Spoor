@@ -1,85 +1,68 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Thème Spoor : carte en camaïeu d'orange sur noir pur (écran OLED).
-  Forêts et eau en aplats très sombres, routes plus claires et plus larges selon leur
-  importance, pistes en tirets, sentiers en pointillés. Pas de noms : le tracé orange vif
-  dessiné par Spoor reste l'élément le plus visible.
+  Thème Spoor : carte en couleur sur fond noir (écran OLED), détaillée pour le vélo.
+  Forêts avec de petits arbres, prairies, eau bleue, points d'eau potable et sources,
+  pistes en tirets, sentiers en pointillés. Pas de noms. Le tracé et les pentes sont
+  dessinés par Spoor par-dessus.
 -->
 <rendertheme xmlns="http://mapsforge.org/renderTheme" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     xsi:schemaLocation="http://mapsforge.org/renderTheme https://raw.githubusercontent.com/mapsforge/mapsforge/master/resources/renderTheme.xsd"
     version="6" map-background="#000000" map-background-outside="#000000">
 
-    <!-- Mer et terre -->
-    <rule e="way" k="natural" v="sea">
-        <area fill="#2A1605" />
-    </rule>
-    <rule e="way" k="natural" v="nosea">
-        <area fill="#000000" />
-    </rule>
+    <rule e="way" k="natural" v="sea"><area fill="#123a5c" /></rule>
+    <rule e="way" k="natural" v="nosea"><area fill="#000000" /></rule>
 
     <!-- Surfaces -->
-    <rule e="way" k="landuse" v="forest">
-        <area fill="#160B03" />
-    </rule>
-    <rule e="way" k="natural" v="wood">
-        <area fill="#160B03" />
-    </rule>
-    <rule e="way" k="landuse" v="residential|industrial|commercial|retail">
-        <area fill="#0B0602" />
-    </rule>
-    <rule e="way" k="natural" v="water">
-        <area fill="#2A1605" />
-    </rule>
-    <rule e="way" k="landuse" v="reservoir|basin">
-        <area fill="#2A1605" />
-    </rule>
-    <rule e="way" k="waterway" v="riverbank|dock">
-        <area fill="#2A1605" />
-    </rule>
-    <rule e="way" k="building" v="*" zoom-min="15">
-        <area fill="#1C0E03" />
-    </rule>
+    <rule e="way" k="landuse" v="residential|industrial|commercial|retail"><area fill="#141414" /></rule>
+    <rule e="way" k="landuse" v="meadow|grass|village_green"><area src="assets:patterns/meadow.svg" symbol-width="10" /></rule>
+    <rule e="way" k="natural" v="grassland|heath|scrub"><area src="assets:patterns/meadow.svg" symbol-width="10" /></rule>
+    <rule e="way" k="landuse" v="vineyard|orchard"><area fill="#1d1a0c" /></rule>
+    <rule e="way" k="landuse" v="forest"><area src="assets:patterns/wood.svg" symbol-width="14" /></rule>
+    <rule e="way" k="natural" v="wood"><area src="assets:patterns/wood.svg" symbol-width="14" /></rule>
+    <rule e="way" k="natural" v="water"><area fill="#174a78" /></rule>
+    <rule e="way" k="landuse" v="reservoir|basin"><area fill="#174a78" /></rule>
+    <rule e="way" k="waterway" v="riverbank|dock"><area fill="#174a78" /></rule>
+    <rule e="way" k="building" v="*" zoom-min="15"><area fill="#262626" /></rule>
 
     <!-- Cours d'eau -->
-    <rule e="way" k="waterway" v="river|canal" zoom-min="10">
-        <line stroke="#4A2708" stroke-width="1.2" stroke-linecap="round" />
-    </rule>
-    <rule e="way" k="waterway" v="stream|ditch|drain" zoom-min="13">
-        <line stroke="#4A2708" stroke-width="0.4" stroke-linecap="round" />
-    </rule>
+    <rule e="way" k="waterway" v="river|canal" zoom-min="10"><line stroke="#3d86c6" stroke-width="1.2" stroke-linecap="round" /></rule>
+    <rule e="way" k="waterway" v="stream|ditch|drain" zoom-min="13"><line stroke="#3d86c6" stroke-width="0.4" stroke-linecap="round" /></rule>
 
     <!-- Voie ferrée -->
-    <rule e="way" k="railway" v="rail" zoom-min="11">
-        <line stroke="#4A2808" stroke-width="0.4" stroke-dasharray="8,5" stroke-linecap="butt" />
-    </rule>
+    <rule e="way" k="railway" v="rail" zoom-min="11"><line stroke="#6a6a6a" stroke-width="0.4" stroke-dasharray="8,5" stroke-linecap="butt" /></rule>
 
-    <!-- Chemins et routes, du moins au plus important (dessinés dans cet ordre) -->
+    <!-- Chemins et routes, du moins au plus important -->
     <rule e="way" k="highway" v="*">
         <rule e="way" k="*" v="*" zoom-min="14">
             <rule e="way" k="highway" v="path|footway|bridleway|steps">
-                <line stroke="#7A420C" stroke-width="0.25" stroke-dasharray="2,3" stroke-linecap="butt" />
+                <line stroke="#b8915e" stroke-width="0.25" stroke-dasharray="2,3" stroke-linecap="butt" />
             </rule>
             <rule e="way" k="highway" v="cycleway">
-                <line stroke="#7A420C" stroke-width="0.35" stroke-dasharray="4,3" stroke-linecap="butt" />
+                <line stroke="#5fb8a0" stroke-width="0.35" stroke-dasharray="4,3" stroke-linecap="butt" />
             </rule>
         </rule>
         <rule e="way" k="highway" v="track" zoom-min="13">
-            <line stroke="#7A420C" stroke-width="0.35" stroke-dasharray="6,4" stroke-linecap="butt" />
+            <line stroke="#b8915e" stroke-width="0.35" stroke-dasharray="6,4" stroke-linecap="butt" />
         </rule>
         <rule e="way" k="highway" v="service|living_street|pedestrian" zoom-min="14">
-            <line stroke="#6B3A0B" stroke-width="0.4" stroke-linecap="round" />
+            <line stroke="#7a7a7a" stroke-width="0.4" stroke-linecap="round" />
         </rule>
         <rule e="way" k="highway" v="residential|unclassified|road" zoom-min="12">
-            <line stroke="#6B3A0B" stroke-width="0.6" stroke-linecap="round" />
+            <line stroke="#9a9a9a" stroke-width="0.6" stroke-linecap="round" />
         </rule>
         <rule e="way" k="highway" v="tertiary|tertiary_link|secondary|secondary_link" zoom-min="10">
-            <line stroke="#85470D" stroke-width="0.9" stroke-linecap="round" />
+            <line stroke="#d9d9d9" stroke-width="0.9" stroke-linecap="round" />
         </rule>
         <rule e="way" k="highway" v="primary|primary_link">
-            <line stroke="#9A520F" stroke-width="1.1" stroke-linecap="round" />
+            <line stroke="#e8c35a" stroke-width="1.1" stroke-linecap="round" />
         </rule>
         <rule e="way" k="highway" v="motorway|motorway_link|trunk|trunk_link">
-            <line stroke="#9A520F" stroke-width="1.4" stroke-linecap="round" />
+            <line stroke="#e8c35a" stroke-width="1.4" stroke-linecap="round" />
         </rule>
     </rule>
+
+    <!-- Points utiles au vélo -->
+    <rule e="node" k="amenity" v="drinking_water" zoom-min="13"><symbol src="assets:symbols/water.svg" symbol-width="18" /></rule>
+    <rule e="node" k="natural" v="spring" zoom-min="14"><symbol src="assets:symbols/spring.svg" symbol-width="16" /></rule>
+    <rule e="node" k="amenity" v="shelter" zoom-min="14"><symbol src="assets:symbols/shelter.svg" symbol-width="16" /></rule>
 </rendertheme>

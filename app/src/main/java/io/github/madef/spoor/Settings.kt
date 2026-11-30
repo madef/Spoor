@@ -119,4 +119,25 @@ class Settings(context: Context) {
     var navWake: Boolean
         get() = prefs.getBoolean("navWake", true)
         set(v) = prefs.edit().putBoolean("navWake", v).apply()
+
+    /** Carte affichée seule avant un virage (navigation), distance en mètres. */
+    var autoMapTurns: Boolean
+        get() = prefs.getBoolean("autoMapTurns", true)
+        set(v) = prefs.edit().putBoolean("autoMapTurns", v).apply()
+    var autoMapTurnM: Int
+        get() = prefs.getInt("autoMapTurnM", 200)
+        set(v) = prefs.edit().putInt("autoMapTurnM", v).apply()
+
+    /** Carte affichée seule dans les montées, à partir de cette pente (%). */
+    var autoMapClimbs: Boolean
+        get() = prefs.getBoolean("autoMapClimbs", true)
+        set(v) = prefs.edit().putBoolean("autoMapClimbs", v).apply()
+    var autoMapClimbPct: Int
+        get() = prefs.getInt("autoMapClimbPct", 3)
+        set(v) = prefs.edit().putInt("autoMapClimbPct", v).apply()
+
+    /** Hauteur de carte visible (m), réglée par les boutons volume. */
+    var mapSpanM: Int
+        get() = prefs.getInt("mapSpanM", 600)
+        set(v) = prefs.edit().putInt("mapSpanM", v).apply()
 }

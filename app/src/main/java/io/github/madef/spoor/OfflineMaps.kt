@@ -180,6 +180,7 @@ object OfflineMaps {
             if (app != null) return
             app = context.applicationContext
             AndroidGraphicFactory.createInstance(context.applicationContext as android.app.Application)
+            Dem.init(context)
             thread = HandlerThread("spoor-carte").apply { start() }
             worker = Handler(thread!!.looper)
             worker!!.post { open() }
@@ -195,7 +196,7 @@ object OfflineMaps {
         private fun open() {
             val ctx = app ?: return
             val files = installed(ctx)
-            if (files.isEmpty()) { available = false; return }
+            if (files.isEmpty()) { available = false; roadSlopes = emptyList(); return }
             try {
                 val multi = MultiMapDataStore()
                 files.forEach { multi.addMapDataStore(MapFile(it.file), false, false) }
@@ -205,7 +206,7 @@ object OfflineMaps {
                 tf.run()
                 store = multi; display = dm; theme = tf
                 renderer = DatabaseRenderer(multi, AndroidGraphicFactory.INSTANCE, InMemoryTileCache(4),
-                    TileBasedLabelStore(4), false, false, null)
+                    TileBasedLabelStore(64), true, true, null)
                 available = true
                 Hub.log("Cartes hors ligne : ${files.joinToString { it.name }}")
             } catch (e: Exception) {
@@ -245,6 +246,76 @@ object OfflineMaps {
             }
             return null
         }
+
+        /** Tronçon de route proche, coloré selon sa pente (relief hors ligne). */
+        class SlopeSeg(val lat1: Double, val lon1: Double, val lat2: Double, val lon2: Double, val color: Int)
+
+        @Volatile var roadSlopes: List<SlopeSeg> = emptyList()
+            private set
+        private var slopesLat = 0.0
+        private var slopesLon = 0.0
+        @Volatile private var slopesBusy = false
+
+        /**
+         * Pentes des routes et chemins à moins de 400 m : relues quand on s'est déplacé de plus
+         * de 80 m. Calcul sur le fil de la carte, à partir des chemins de la carte et du relief.
+         */
+        fun requestRoadSlopes(lat: Double, lon: Double) {
+            if (!available || slopesBusy) return
+            if (roadSlopes.isNotEmpty() && Geo.distance(lat, lon, slopesLat, slopesLon) < 80) return
+            slopesBusy = true
+            worker?.post {
+                try {
+                    roadSlopes = computeSlopes(lat, lon)
+                    slopesLat = lat; slopesLon = lon
+                    Hub.notifyData()
+                } catch (e: Exception) {
+                    Hub.log("Pentes des routes : ${e.message}")
+                } finally {
+                    slopesBusy = false
+                }
+            }
+        }
+
+        private fun computeSlopes(lat: Double, lon: Double): List<SlopeSeg> {
+            val st = store ?: return emptyList()
+            if (Dem.elevation(lat, lon) == null) return emptyList()
+            val z: Byte = 15
+            val n = 1 shl 15
+            val tx = ((lon + 180) / 360 * n).toInt()
+            val latR = Math.toRadians(lat)
+            val ty = ((1 - ln(tan(latR) + 1 / cos(latR)) / PI) / 2 * n).toInt()
+            val res = st.readMapData(Tile(tx - 1, ty - 1, z, tileSize), Tile(tx + 1, ty + 1, z, tileSize)) ?: return emptyList()
+            val out = ArrayList<SlopeSeg>()
+            for (w in res.ways) {
+                if (w.tags.none { it.key == "highway" && it.value !in setOf("footway", "steps", "pedestrian") }) continue
+                for (line in w.latLongs) {
+                    for (i in 0 until line.size - 1) {
+                        val a = line[i]; val b = line[i + 1]
+                        val len = Geo.distance(a.latitude, a.longitude, b.latitude, b.longitude)
+                        val steps = max(1, (len / 40).toInt())
+                        for (k in 0 until steps) {
+                            val t1 = k.toDouble() / steps; val t2 = (k + 1).toDouble() / steps
+                            val la1 = a.latitude + (b.latitude - a.latitude) * t1; val lo1 = a.longitude + (b.longitude - a.longitude) * t1
+                            val la2 = a.latitude + (b.latitude - a.latitude) * t2; val lo2 = a.longitude + (b.longitude - a.longitude) * t2
+                            if (Geo.distance(lat, lon, la1, lo1) > 400) continue
+                            val e1 = Dem.elevation(la1, lo1) ?: continue
+                            val e2 = Dem.elevation(la2, lo2) ?: continue
+                            val d = len / steps
+                            if (d < 15) continue
+                            val color = Dem.slopeColor((e2 - e1) / d * 100) ?: continue
+                            out += SlopeSeg(la1, lo1, la2, lo2, color)
+                        }
+                    }
+                }
+            }
+            return out
+        }
+
+        /** Boîte englobante d'une carte installée (pour télécharger son relief). */
+        fun bounds(entry: MapEntry): DoubleArray? = runCatching {
+            MapFile(entry.file).let { f -> f.boundingBox().let { b -> doubleArrayOf(b.minLatitude, b.minLongitude, b.maxLatitude, b.maxLongitude) }.also { f.close() } }
+        }.getOrNull()
 
         private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
 

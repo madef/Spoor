@@ -126,7 +126,7 @@ class RideActivity : Activity() {
 
     private fun applyGesture(g: Gesture) {
         when (g) {
-            Gesture.SINGLE -> if (view.eco) wakeFromEco(withMap = false) else setMap(!view.mapShown)
+            Gesture.SINGLE -> if (view.eco) wakeFromEco(withMap = false) else passOverMap()
             Gesture.DOUBLE -> if (view.eco) wakeFromEco(withMap = true) else setEco(true)
             Gesture.HOLD -> openMenu()
         }
@@ -227,6 +227,22 @@ class RideActivity : Activity() {
 
     private fun setMap(on: Boolean) {
         view.mapShown = on
+        if (!on) view.autoDismissed = true
+    }
+
+    /** Passage de main : épingle la carte automatique, ou range la carte affichée. */
+    private fun passOverMap() {
+        when {
+            view.mapShown -> setMap(false)
+            view.mapVisible() -> view.mapShown = true
+            else -> setMap(true)
+        }
+    }
+
+    /** Zoom par les boutons volume (carte visible) : 300 m, 600 m, 1,2 km, 2,5 km. */
+    private fun zoom(dir: Int) {
+        val i = (ZOOMS.indexOfFirst { it >= view.mapSpanM - 1 }.takeIf { it >= 0 } ?: ZOOMS.size - 1) + dir
+        view.mapSpanM = ZOOMS[i.coerceIn(0, ZOOMS.size - 1)]
     }
 
     /** Éco : écran noir, puis la mise en veille d'Android éteint l'écran. */
@@ -277,6 +293,9 @@ class RideActivity : Activity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && !view.eco && view.mapVisible()) {
+            zoom(-1); return true
+        }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             if (event.repeatCount == 0) {
                 volumeLongPress = false
@@ -305,10 +324,15 @@ class RideActivity : Activity() {
         const val EXTRA_SIMULATE = "simulate"
         private const val UNLOCK_MS = 1500L
         private const val AUTO_LOCK_MS = 30_000L
+        private val ZOOMS = doubleArrayOf(300.0, 600.0, 1200.0, 2500.0)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) return true
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (!volumeLongPress && !view.eco && view.mapVisible()) zoom(+1)
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && !view.eco && view.mapVisible()) return true
         return super.onKeyUp(keyCode, event)
     }
 }

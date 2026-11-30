@@ -159,19 +159,36 @@ class NavPainter(
         return dp(24f)
     }
 
-    /** Carte : le tracé autour de soi, sens de marche en haut, 600 m de haut. */
-    fun drawMap(c: Canvas, r: RectF) {
+    /** Seuil de pente (%) à partir duquel une montée est annoncée sur la carte. */
+    var climbPct = 3f
+
+    /**
+     * Carte : fond hors ligne en couleur, sens de marche en haut, [spanM] mètres de haut.
+     * Avec un itinéraire : le tracé coloré selon la pente. Sans itinéraire (ou hors tracé) :
+     * les routes proches colorées selon leur pente.
+     */
+    fun drawMap(c: Canvas, r: RectF, spanM: Double) {
         frame.color = amberFaint
         frame.strokeWidth = dp(1f)
         c.drawRoundRect(r, dp(10f), dp(10f), frame)
-        val route = Navigator.route ?: return
+        val route = Navigator.route
+        val (lat0, lon0) = when {
+            Navigator.hasFix -> Navigator.posLat to Navigator.posLon
+            route != null && route.size > 0 -> route.lat[0] to route.lon[0]
+            else -> {
+                label.textSize = dp(12f); label.color = amberDim; label.textAlign = Paint.Align.CENTER
+                c.drawText("EN ATTENTE DU GPS", r.centerX(), r.centerY(), label)
+                label.textAlign = Paint.Align.LEFT
+                return
+            }
+        }
         c.save()
         c.clipRect(r.left + dp(1f), r.top + dp(1f), r.right - dp(1f), r.bottom - dp(1f))
-        val metersPerPx = 600.0 / r.height()
+        val metersPerPx = spanM / r.height()
         val cx = r.centerX()
         val cy = r.top + r.height() * 0.72f
-        val (lat0, lon0) = if (Navigator.hasFix) Navigator.posLat to Navigator.posLon else route.lat[0] to route.lon[0]
-        val h = Math.toRadians(Navigator.heading ?: 0.0)
+        val headingDeg = Navigator.heading ?: 0.0
+        val h = Math.toRadians(headingDeg)
         val ch = cos(h); val sh = sin(h)
         fun sx(lat: Double, lon: Double): Pair<Float, Float> {
             val (x, y) = Geo.toXY(lat0, lon0, lat, lon)
@@ -179,73 +196,163 @@ class NavPainter(
             val fwd = x * sh + y * ch
             return (cx + right / metersPerPx).toFloat() to (cy - fwd / metersPerPx).toFloat()
         }
-        // Fond de carte, sous le tracé.
         val hasMap = OfflineMaps.Tiles.available
-        OfflineMaps.Tiles.draw(c, lat0, lon0, Navigator.heading ?: 0.0, metersPerPx, cx, cy,
+        OfflineMaps.Tiles.draw(c, lat0, lon0, headingDeg, metersPerPx, cx, cy,
             Math.hypot(r.width().toDouble(), r.height().toDouble()).toFloat())
 
+        // Sans tracé suivi : pentes des routes autour de soi.
+        if (route == null || Navigator.offRoute) {
+            OfflineMaps.Tiles.requestRoadSlopes(lat0, lon0)
+            stroke.strokeWidth = dp(4f)
+            for (seg in OfflineMaps.Tiles.roadSlopes) {
+                val (x1, y1) = sx(seg.lat1, seg.lon1); val (x2, y2) = sx(seg.lat2, seg.lon2)
+                stroke.color = seg.color
+                c.drawLine(x1, y1, x2, y2, stroke)
+            }
+        }
+
+        if (route != null) drawRoute(c, route, ::sx, hasMap)
+
+        // Position : flèche pleine.
+        fill.color = if (Navigator.offRoute) alert else android.graphics.Color.WHITE
+        val s = dp(10f)
+        val p = Path().apply {
+            moveTo(cx, cy - s * 1.3f); lineTo(cx + s, cy + s); lineTo(cx, cy + s * 0.45f); lineTo(cx - s, cy + s); close()
+        }
+        if (Navigator.hasFix) {
+            stroke.color = android.graphics.Color.BLACK; stroke.strokeWidth = dp(3f)
+            c.drawPath(p, stroke)
+            c.drawPath(p, fill)
+        }
+
+        // Montée annoncée (itinéraire suivi).
+        if (route != null && !Navigator.offRoute) {
+            route.climbAhead(Navigator.alongM, spanM * 0.7, climbPct)?.let { (start, len, avg) ->
+                val d = start - Navigator.alongM
+                val text = (if (d > 20) "MONTÉE DANS ${dist(d).let { "${it.first} ${it.second.uppercase()}" }} · " else "MONTÉE · ") +
+                    String.format(Locale.FRANCE, "%.1f KM · %.0f %%", len / 1000, avg)
+                label.textSize = dp(11f)
+                val w = label.measureText(text) + dp(16f)
+                val box = RectF(r.left + dp(8f), r.top + dp(8f), r.left + dp(8f) + w, r.top + dp(30f))
+                fill.color = android.graphics.Color.BLACK
+                c.drawRoundRect(box, dp(6f), dp(6f), fill)
+                frame.color = Dem.slopeColor(avg) ?: amber
+                frame.strokeWidth = dp(1.5f)
+                c.drawRoundRect(box, dp(6f), dp(6f), frame)
+                label.color = frame.color
+                c.drawText(text, box.left + dp(8f), box.bottom - dp(7f), label)
+            }
+        }
+
+        // Échelle.
+        val barM = when { spanM <= 400 -> 50; spanM <= 900 -> 100; spanM <= 2000 -> 200; else -> 500 }
+        val barPx = (barM / metersPerPx).toFloat()
+        stroke.color = amberDim; stroke.strokeWidth = dp(1.5f)
+        val by = r.bottom - dp(10f)
+        c.drawLine(r.left + dp(10f), by, r.left + dp(10f) + barPx, by, stroke)
+        label.textSize = dp(9f); label.color = amberDim
+        c.drawText("$barM M", r.left + dp(14f) + barPx, by + dp(3f), label)
+        label.textAlign = Paint.Align.RIGHT
+        c.drawText((if (Navigator.heading != null) "SENS DE MARCHE EN HAUT" else "NORD EN HAUT") +
+            (if (hasMap) " · © OSM" else " · AUCUNE CARTE HORS LIGNE"), r.right - dp(10f), by + dp(3f), label)
+        label.textAlign = Paint.Align.LEFT
+        c.restore()
+    }
+
+    /** Tracé : partie roulée sombre, partie à venir colorée selon la pente, prochain virage cerclé. */
+    private fun drawRoute(c: Canvas, route: Route, sx: (Double, Double) -> Pair<Float, Float>, hasMap: Boolean) {
         val along = Navigator.alongM
         val from = indexAt(route, along - 600)
-        val to = indexAt(route, along + 1500)
-        stroke.strokeWidth = dp(5f)
-        val ridden = Path(); val ahead = Path()
+        val to = indexAt(route, along + 3000)
+        val ridden = Path()
         var started = false
-        var aheadStarted = false
+        // Morceaux à venir regroupés par couleur de pente.
+        val pieces = ArrayList<Pair<Int, Path>>()
+        var lastColor = 0
+        var lastPt: Pair<Float, Float>? = null
         for (i in from..to) {
-            val (x, y) = sx(route.lat[i], route.lon[i])
+            val pt = sx(route.lat[i], route.lon[i])
             if (route.cum[i] <= along) {
-                if (!started) { ridden.moveTo(x, y); started = true } else ridden.lineTo(x, y)
-            } else {
-                if (!aheadStarted) {
-                    // Raccord au point projeté pour que les deux parties se touchent.
-                    val (sx0, sy0) = if (Navigator.hasFix) sx(Navigator.snapLat, Navigator.snapLon) else x to y
-                    if (started) ridden.lineTo(sx0, sy0)
-                    ahead.moveTo(sx0, sy0); aheadStarted = true
-                }
-                ahead.lineTo(x, y)
+                if (!started) { ridden.moveTo(pt.first, pt.second); started = true } else ridden.lineTo(pt.first, pt.second)
+                lastPt = pt
+                continue
             }
+            val color = Dem.slopeColor(route.gradeAt(route.cum[i]).toDouble()) ?: Dem.FLAT
+            if (pieces.isEmpty() || color != lastColor) {
+                val start = lastPt ?: (if (Navigator.hasFix) sx(Navigator.snapLat, Navigator.snapLon) else pt)
+                if (pieces.isEmpty() && started) ridden.lineTo(start.first, start.second)
+                pieces += color to Path().apply { moveTo(start.first, start.second) }
+                lastColor = color
+            }
+            pieces.last().second.lineTo(pt.first, pt.second)
+            lastPt = pt
         }
         // Liseré noir pour détacher le tracé du fond de carte.
         stroke.color = android.graphics.Color.BLACK
         stroke.strokeWidth = dp(9f)
         c.drawPath(ridden, stroke)
-        c.drawPath(ahead, stroke)
+        pieces.forEach { c.drawPath(it.second, stroke) }
         stroke.strokeWidth = dp(5f)
         stroke.color = if (hasMap) MAP_RIDDEN else amberFaint
         c.drawPath(ridden, stroke)
-        stroke.color = amber
-        c.drawPath(ahead, stroke)
+        pieces.forEach { (color, path) -> stroke.color = color; c.drawPath(path, stroke) }
 
-        // Prochain virage cerclé.
         Navigator.nextTurn()?.let { t ->
             val (tx, ty) = sx(t.lat, t.lon)
-            stroke.strokeWidth = dp(2f)
+            stroke.strokeWidth = dp(2.5f); stroke.color = android.graphics.Color.WHITE
             c.drawCircle(tx, ty, dp(11f), stroke)
         }
-        // Hors tracé : pointillés vers le tracé.
         if (Navigator.offRoute && Navigator.hasFix) {
+            val (px, py) = sx(Navigator.posLat, Navigator.posLon)
             val (tx, ty) = sx(Navigator.snapLat, Navigator.snapLon)
             val dash = Paint(stroke).apply { color = alert; strokeWidth = dp(2f); pathEffect = DashPathEffect(floatArrayOf(dp(5f), dp(5f)), 0f) }
-            c.drawLine(cx, cy, tx, ty, dash)
+            c.drawLine(px, py, tx, ty, dash)
         }
-        // Position : flèche pleine.
-        fill.color = if (Navigator.offRoute) alert else amber
-        val s = dp(10f)
-        val p = Path().apply {
-            moveTo(cx, cy - s * 1.3f); lineTo(cx + s, cy + s); lineTo(cx, cy + s * 0.45f); lineTo(cx - s, cy + s); close()
+    }
+
+    /**
+     * Aperçu d'un tracé entier, nord en haut, ajusté au cadre : fond de carte et tracé coloré
+     * selon la pente (liste des itinéraires du menu rapide).
+     */
+    fun drawRoutePreview(c: Canvas, r: RectF, route: Route) {
+        if (route.size < 2) return
+        c.save()
+        c.clipRect(r)
+        val lat0 = (route.lat.min() + route.lat.max()) / 2
+        val lon0 = (route.lon.min() + route.lon.max()) / 2
+        var maxX = 1.0; var maxY = 1.0
+        for (i in 0 until route.size) {
+            val (x, y) = Geo.toXY(lat0, lon0, route.lat[i], route.lon[i])
+            maxX = maxOf(maxX, abs(x)); maxY = maxOf(maxY, abs(y))
         }
-        if (Navigator.hasFix) c.drawPath(p, fill)
-        // Échelle.
-        val barPx = (100 / metersPerPx).toFloat()
-        stroke.color = amberDim; stroke.strokeWidth = dp(1.5f)
-        val by = r.bottom - dp(10f)
-        c.drawLine(r.left + dp(10f), by, r.left + dp(10f) + barPx, by, stroke)
-        label.textSize = dp(9f); label.color = amberDim
-        c.drawText("100 M", r.left + dp(14f) + barPx, by + dp(3f), label)
-        label.textAlign = Paint.Align.RIGHT
-        c.drawText((if (Navigator.heading != null) "SENS DE MARCHE EN HAUT" else "NORD EN HAUT") +
-            (if (hasMap) " · © OSM" else " · AUCUNE CARTE HORS LIGNE"), r.right - dp(10f), by + dp(3f), label)
-        label.textAlign = Paint.Align.LEFT
+        val metersPerPx = maxOf(maxX * 2 / (r.width() * 0.88), maxY * 2 / (r.height() * 0.88))
+        val cx = r.centerX(); val cy = r.centerY()
+        OfflineMaps.Tiles.draw(c, lat0, lon0, 0.0, metersPerPx, cx, cy, Math.hypot(r.width().toDouble(), r.height().toDouble()).toFloat())
+        fun sx(lat: Double, lon: Double): Pair<Float, Float> {
+            val (x, y) = Geo.toXY(lat0, lon0, lat, lon)
+            return (cx + x / metersPerPx).toFloat() to (cy - y / metersPerPx).toFloat()
+        }
+        val step = maxOf(1, route.size / 600)
+        stroke.strokeWidth = dp(6f); stroke.color = android.graphics.Color.BLACK
+        val all = Path()
+        for (i in 0 until route.size step step) { val (x, y) = sx(route.lat[i], route.lon[i]); if (i == 0) all.moveTo(x, y) else all.lineTo(x, y) }
+        c.drawPath(all, stroke)
+        stroke.strokeWidth = dp(3.5f)
+        var prev = sx(route.lat[0], route.lon[0])
+        for (i in step until route.size step step) {
+            val pt = sx(route.lat[i], route.lon[i])
+            stroke.color = Dem.slopeColor(route.gradeAt(route.cum[i]).toDouble()) ?: Dem.FLAT
+            c.drawLine(prev.first, prev.second, pt.first, pt.second, stroke)
+            prev = pt
+        }
+        val (sx0, sy0) = sx(route.lat[0], route.lon[0])
+        fill.color = amber
+        c.drawCircle(sx0, sy0, dp(6f), fill)
+        if (Navigator.hasFix) {
+            val (px, py) = sx(Navigator.posLat, Navigator.posLon)
+            fill.color = android.graphics.Color.WHITE
+            c.drawCircle(px, py, dp(5f), fill)
+        }
         c.restore()
     }
 
@@ -317,7 +424,7 @@ class NavPainter(
         label.textSize = old
     }
 
-    private fun dist(m: Double): Pair<String, String> = when {
+    fun dist(m: Double): Pair<String, String> = when {
         m < 100 -> "${(m / 5).toInt() * 5}" to "m"
         m < 1000 -> "${(m / 10).toInt() * 10}" to "m"
         m < 10_000 -> String.format(Locale.FRANCE, "%.1f", m / 1000) to "km"

@@ -107,6 +107,56 @@ class Route(val id: String, val name: String, val source: String, val lat: Doubl
         turns = detectTurns()
     }
 
+    /**
+     * Pente (%) tous les 25 m le long du tracé, mesurée sur ±50 m : altitudes du GPX, sinon
+     * relief hors ligne, sinon nulle (tout le tracé reste orange).
+     */
+    val gradeSamples: FloatArray by lazy {
+        val step = GRADE_STEP
+        val n = (lengthM / step).toInt() + 1
+        val e = DoubleArray(n)
+        var known = 0
+        for (k in 0 until n) {
+            val m = k * step
+            val v = if (ele != null && ele.isNotEmpty()) eleAt(m) else pointAt(m).let { Dem.elevation(it.first, it.second) }
+            if (v != null) { e[k] = v; known++ } else if (k > 0) e[k] = e[k - 1]
+        }
+        if (known < n / 2) FloatArray(n) else FloatArray(n) { k ->
+            val a = (k - 2).coerceAtLeast(0); val b = (k + 2).coerceAtMost(n - 1)
+            if (b == a) 0f else ((e[b] - e[a]) / ((b - a) * step) * 100).toFloat()
+        }
+    }
+
+    fun gradeAt(m: Double): Float = gradeSamples.getOrElse((m / GRADE_STEP).toInt().coerceAtLeast(0)) { 0f }
+
+    private fun eleAt(m: Double): Double {
+        val el = ele ?: return 0.0
+        var lo = 0; var hi = size - 1
+        val d = m.coerceIn(0.0, lengthM)
+        while (hi - lo > 1) { val mid = (lo + hi) / 2; if (cum[mid] <= d) lo = mid else hi = mid }
+        val seg = cum[hi] - cum[lo]
+        val t = if (seg > 0) (d - cum[lo]) / seg else 0.0
+        return el[lo] + (el[hi] - el[lo]) * t
+    }
+
+    /** Montée qui commence dans les [withinM] mètres après [fromM] (pente ≥ [minPct]) : début, longueur, pente moyenne. */
+    fun climbAhead(fromM: Double, withinM: Double, minPct: Float): Triple<Double, Double, Double>? {
+        val g = gradeSamples
+        var k = (fromM / GRADE_STEP).toInt().coerceAtLeast(0)
+        val end = ((fromM + withinM) / GRADE_STEP).toInt().coerceAtMost(g.size - 1)
+        while (k <= end && g[k] < minPct) k++
+        if (k > end) return null
+        val start = k
+        var j = k
+        // La montée continue tant que la pente reste positive (petits replats de 50 m tolérés).
+        var flat = 0
+        while (j < g.size - 1 && flat < 2) { j++; if (g[j] < minPct * 0.5f) flat++ else flat = 0 }
+        val len = (j - start) * GRADE_STEP
+        if (len < 50) return null
+        val avg = (start until j).map { g[it] }.average()
+        return Triple(start * GRADE_STEP, len, avg)
+    }
+
     /** Position (lat, lon) à une distance donnée le long du tracé. */
     fun pointAt(m: Double): Pair<Double, Double> {
         if (size == 0) return 0.0 to 0.0
@@ -181,6 +231,7 @@ class Route(val id: String, val name: String, val source: String, val lat: Doubl
 
     companion object {
         private const val THRESHOLD = 35.0
+        const val GRADE_STEP = 25.0
     }
 }
 
