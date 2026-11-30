@@ -18,6 +18,7 @@ class Strava(context: Context) {
     val redirect = "$scheme://localhost/strava"
 
     private val prefs = context.applicationContext.getSharedPreferences("strava", Context.MODE_PRIVATE)
+    private val cacheDir = File(context.applicationContext.cacheDir, "strava").apply { mkdirs() }
 
     var clientId: String
         get() = prefs.getString("clientId", "")!!
@@ -194,7 +195,11 @@ class Strava(context: Context) {
     }
 
     /** Itinéraires Strava de l'athlète (les siens et ceux qu'il a enregistrés). */
-    class RouteSummary(val id: String, val name: String, val distanceM: Double, val gainM: Double)
+    class RouteSummary(
+        val id: String, val name: String, val distanceM: Double, val gainM: Double,
+        /** Tracé simplifié (polyline encodée de Strava) pour les vignettes, sans autre requête. */
+        val polyline: String, val movingS: Long, val sport: String, val date: String,
+    )
 
     fun listRoutes(): List<RouteSummary> {
         val athleteId = getJson("https://www.strava.com/api/v3/athlete").getLong("id")
@@ -208,6 +213,8 @@ class Strava(context: Context) {
                     r.optString("id_str").ifEmpty { r.optLong("id").toString() },
                     r.optString("name").ifBlank { "Itinéraire Strava" },
                     r.optDouble("distance", 0.0), r.optDouble("elevation_gain", 0.0),
+                    r.optJSONObject("map")?.optString("summary_polyline") ?: "",
+                    r.optLong("estimated_moving_time", 0), sportOf(r), r.optString("created_at").take(10),
                 )
             }
             if (arr.length() < 50) break
@@ -216,11 +223,46 @@ class Strava(context: Context) {
         return out
     }
 
-    /** Fichier GPX d'un itinéraire Strava. */
+    /** Fichier GPX d'un itinéraire Strava (gardé en cache pour le plein écran de l'aperçu). */
     fun routeGpx(id: String): String {
         val conn = URL("https://www.strava.com/api/v3/routes/$id/export_gpx").openConnection() as HttpURLConnection
         conn.setRequestProperty("Authorization", "Bearer " + token())
-        return read(conn)
+        val gpx = read(conn)
+        runCatching { File(cacheDir, "$id.gpx").writeText(gpx) }
+        return gpx
+    }
+
+    fun cachedRouteGpx(id: String): String? = runCatching { File(cacheDir, "$id.gpx").readText() }.getOrNull()
+
+    /** Détail d'un itinéraire (distance, D+, durée estimée, type). */
+    fun route(id: String): RouteSummary {
+        val r = getJson("https://www.strava.com/api/v3/routes/$id")
+        return RouteSummary(id, r.optString("name").ifBlank { "Itinéraire Strava" }, r.optDouble("distance", 0.0),
+            r.optDouble("elevation_gain", 0.0), r.optJSONObject("map")?.optString("summary_polyline") ?: "",
+            r.optLong("estimated_moving_time", 0), sportOf(r), r.optString("created_at").take(10))
+    }
+
+    private fun sportOf(r: JSONObject): String = when (r.optInt("type")) {
+        2 -> "course"
+        else -> when (r.optInt("sub_type")) { 1 -> "route"; 2 -> "VTT"; 3 -> "cyclo-cross"; 4 -> "trail"; 5 -> "gravel"; else -> "vélo" }
+    }
+
+    companion object {
+        /** Décode une polyline Google/Strava en latitudes et longitudes. */
+        fun decodePolyline(s: String): Pair<DoubleArray, DoubleArray> {
+            val la = ArrayList<Double>(); val lo = ArrayList<Double>()
+            var i = 0; var lat = 0; var lon = 0
+            while (i < s.length) {
+                for (k in 0..1) {
+                    var result = 0; var shift = 0; var b: Int
+                    do { b = s[i++].code - 63; result = result or ((b and 0x1f) shl shift); shift += 5 } while (b >= 0x20 && i < s.length)
+                    val d = if (result and 1 != 0) (result shr 1).inv() else result shr 1
+                    if (k == 0) lat += d else lon += d
+                }
+                la += lat / 1e5; lo += lon / 1e5
+            }
+            return la.toDoubleArray() to lo.toDoubleArray()
+        }
     }
 
     private fun getArray(url: String): org.json.JSONArray {

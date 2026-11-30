@@ -16,23 +16,34 @@ import android.widget.TextView
 import android.widget.Toast
 import kotlin.concurrent.thread
 
-/** Détail d'un tour Komoot avant import : carte hors ligne, profil, chiffres, revêtement. */
-class KomootTourActivity : Activity() {
+/**
+ * Détail d'un tour Komoot ou d'un itinéraire Strava avant import : carte hors ligne, profil,
+ * chiffres (et revêtement pour Komoot). [EXTRA_SOURCE] = « komoot » (défaut) ou « strava ».
+ */
+class TourPreviewActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var root: LinearLayout
+    private var source = SOURCE_KOMOOT
+
+    /** Itinéraire Strava sous la même forme qu'un tour Komoot (sans D− ni revêtement). */
+    private fun stravaDetail(id: String): Komoot.TourDetail {
+        val strava = Strava(this)
+        val r = strava.route(id)
+        return Komoot.TourDetail(id, r.name, r.sport, r.date, "", r.distanceM, r.movingS, r.gainM, Double.NaN, emptyList(), strava.routeGpx(id))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val id = intent.getStringExtra(EXTRA_ID) ?: return finish()
-        title = intent.getStringExtra(EXTRA_NAME) ?: "Tour Komoot"
+        source = if (intent.getStringExtra(EXTRA_SOURCE) == SOURCE_STRAVA) SOURCE_STRAVA else SOURCE_KOMOOT
+        title = intent.getStringExtra(EXTRA_NAME) ?: if (source == SOURCE_STRAVA) "Itinéraire Strava" else "Tour Komoot"
         root = column()
-        root.add(text("Chargement du tour…", 15f))
+        root.add(text("Chargement…", 15f))
         setContentView(ScrollView(this).apply { addView(root) })
-        val komoot = Komoot(this)
-        thread(name = "komoot-tour") {
+        thread(name = "apercu-$source") {
             val result = runCatching {
-                val d = komoot.tour(id)
+                val d = if (source == SOURCE_STRAVA) stravaDetail(id) else Komoot(this).tour(id)
                 Dem.init(this)
                 val p = GpxReader.parse(d.gpx)
                 d to RideTrack.fromPoints(p.lat, p.lon, p.ele)
@@ -50,19 +61,19 @@ class KomootTourActivity : Activity() {
         root.removeAllViews()
         root.add(text(listOfNotNull(
             Komoot.sportLabel(d.sport).ifEmpty { null }?.replaceFirstChar { it.uppercase() },
-            d.date.takeIf { it.length == 10 }?.let { "prévu le ${it.substring(8, 10)}/${it.substring(5, 7)}/${it.substring(0, 4)}" },
+            d.date.takeIf { it.length == 10 }?.let { (if (source == SOURCE_STRAVA) "créé le " else "prévu le ") + "${it.substring(8, 10)}/${it.substring(5, 7)}/${it.substring(0, 4)}" },
             Komoot.gradeLabel(d.difficulty).ifEmpty { null },
         ).joinToString(" · "), 14f).apply { alpha = 0.7f })
 
         // Carte hors ligne et profil, colorés selon la pente comme dans Mes sorties.
-        val key = "komoot:${d.id}"
+        val key = "$source:${d.id}"
         TrackCache.put(key, t)
         val coloring = t.coloring(TrackMode.SLOPE)
         val map = TrackMapView(this, interactive = false).apply {
             track = t
             this.coloring = coloring
             setOnClickListener {
-                startActivity(Intent(this@KomootTourActivity, RideMapActivity::class.java)
+                startActivity(Intent(this@TourPreviewActivity, RideMapActivity::class.java)
                     .putExtra(RideMapActivity.EXTRA_NAME, key).putExtra(RideMapActivity.EXTRA_MODE, TrackMode.SLOPE.name))
             }
         }
@@ -77,11 +88,12 @@ class KomootTourActivity : Activity() {
 
         val r1 = row()
         r1.add(big(Fmt.km(d.distanceM), "distance"), 1f)
-        r1.add(big(if (d.durationS > 0) Fmt.duration(d.durationS) else "–", "durée estimée par Komoot"), 1f)
+        r1.add(big(if (d.durationS > 0) Fmt.duration(d.durationS) else "–", if (source == SOURCE_STRAVA) "durée estimée par Strava" else "durée estimée par Komoot"), 1f)
         root.add(r1)
         val r2 = row()
         r2.add(big("${Fmt.int(d.upM)} m", "dénivelé +"), 1f)
-        r2.add(big("${Fmt.int(d.downM)} m", "dénivelé −"), 1f)
+        val down = if (d.downM.isNaN()) t.profile.let { p -> (1 until p.size).sumOf { i -> if (!p[i].isNaN() && !p[i - 1].isNaN() && p[i] < p[i - 1]) p[i - 1] - p[i] else 0.0 } } else d.downM
+        r2.add(big("${Fmt.int(down)} m", "dénivelé −"), 1f)
         root.add(r2)
 
         if (d.surfaces.isNotEmpty()) {
@@ -121,21 +133,23 @@ class KomootTourActivity : Activity() {
         }
 
         val routes = Routes(this)
-        val routeId = "komoot-${d.id}"
+        val routeId = "$source-${d.id}"
         val known = routes.list().any { it.id == routeId }
         root.addView(primaryButton(if (known) "Mettre à jour et suivre" else "Importer et suivre") { import(routes, d, routeId, follow = true) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
-        root.add(button(if (known) "Mettre à jour depuis Komoot" else "Importer seulement") { import(routes, d, routeId, follow = false) })
-        root.add(button("Ouvrir dans Komoot") {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.komoot.com/tour/${d.id}")))
+        root.add(button(if (known) "Mettre à jour depuis ${if (source == SOURCE_STRAVA) "Strava" else "Komoot"}" else "Importer seulement") { import(routes, d, routeId, follow = false) })
+        val app = if (source == SOURCE_STRAVA) "Strava" else "Komoot"
+        root.add(button("Ouvrir dans $app") {
+            val url = if (source == SOURCE_STRAVA) "https://www.strava.com/routes/${d.id}" else "https://www.komoot.com/tour/${d.id}"
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         })
-        if (known) root.add(text("Déjà importé : « Mettre à jour » remplace le tracé par la version actuelle de Komoot.", 13f).apply { alpha = 0.6f })
+        if (known) root.add(text("Déjà importé : « Mettre à jour » remplace le tracé par la version actuelle de $app.", 13f).apply { alpha = 0.6f })
     }
 
     private fun import(routes: Routes, d: Komoot.TourDetail, routeId: String, follow: Boolean) {
-        val result = runCatching { routes.importGpx(d.gpx, d.name, "Komoot", routeId) }
+        val result = runCatching { routes.importGpx(d.gpx, d.name, if (source == SOURCE_STRAVA) "Strava" else "Komoot", routeId) }
         result.onFailure { Toast.makeText(this, "Import impossible : ${it.message}", Toast.LENGTH_LONG).show(); return }
-        TrackCache.get(this, "komoot:${d.id}")?.let { TrackCache.put("route:$routeId", it) }
+        TrackCache.get(this, "$source:${d.id}")?.let { TrackCache.put("route:$routeId", it) }
         if (follow) {
             routes.activeId = routeId
             if (Hub.serviceRunning) routes.load(routeId)?.let { Navigator.start(it) }
@@ -158,6 +172,9 @@ class KomootTourActivity : Activity() {
     companion object {
         const val EXTRA_ID = "id"
         const val EXTRA_NAME = "name"
+        const val EXTRA_SOURCE = "source"
+        const val SOURCE_KOMOOT = "komoot"
+        const val SOURCE_STRAVA = "strava"
         private val SURFACE_COLORS = intArrayOf(
             Color.rgb(0xFF, 0x8A, 0x1F), Color.rgb(0xB8, 0xB8, 0xB8), Color.rgb(0x8A, 0x5A, 0x2E),
             Color.rgb(0xFF, 0xD0, 0x4A), Color.rgb(0x6E, 0x6E, 0x6E), Color.rgb(0xC0, 0x4A, 0x1A),

@@ -18,6 +18,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
+    private lateinit var routeLine: TextView
     private val refresh: () -> Unit = { updateStatus() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -29,6 +30,11 @@ class MainActivity : Activity() {
         startButton = root.add(primaryButton("Démarrer une sortie") {
             if (ensurePermissions()) startActivity(Intent(this, RideActivity::class.java))
         }) as Button
+        routeLine = root.add(text("", 14f).apply {
+            alpha = 0.75f
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setOnClickListener { startActivity(Intent(this@MainActivity, RoutesActivity::class.java)) }
+        }) as TextView
         stopButton = root.add(button("Terminer la sortie") { SpoorService.stop(this) }) as Button
 
         root.add(section("ÉTAT"))
@@ -131,11 +137,9 @@ class MainActivity : Activity() {
     private fun updateStatus() {
         tileStatus.forEach { (v, f) -> v.text = f() }
         val routeName = Routes(this).let { r -> r.activeId?.let { id -> r.list().firstOrNull { it.id == id }?.name } }
-        startButton.text = when {
-            Hub.serviceRunning -> "Reprendre la sortie"
-            routeName != null -> "Démarrer avec « $routeName »"
-            else -> "Démarrer une sortie"
-        }
+        startButton.text = if (Hub.serviceRunning) "Reprendre la sortie" else "Démarrer une sortie"
+        // Le nom de l'itinéraire suivi sous le bouton (il peut être long) ; un appui pour en changer.
+        routeLine.text = if (routeName != null) "Avec l'itinéraire « $routeName »" else "Sans itinéraire"
         stopButton.visibility = if (Hub.serviceRunning) android.view.View.VISIBLE else android.view.View.GONE
         val lines = mutableListOf<String>()
         lines += if (Hub.serviceRunning) "Sortie en cours" else "Aucune sortie en cours"

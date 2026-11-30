@@ -105,7 +105,7 @@ La navigation étape par étape est développée sur la branche `claude/project-
 
 Ce qu'elle essaie :
 
-- Import d'itinéraires depuis un fichier GPX, depuis vos itinéraires Strava ou depuis vos tours prévus Komoot (liste avec vignettes, détail du tour avant import : carte hors ligne, profil d'altitude, revêtement). Komoot n'a pas d'API publique : Spoor utilise l'API interne des applis Komoot (même méthode que KomootGPX), que Komoot peut changer ou bloquer à tout moment. Le mot de passe sert une fois et n'est pas gardé ; le jeton renvoyé est chiffré par le Keystore Android.
+- Import d'itinéraires depuis un fichier GPX, depuis vos itinéraires Strava ou vos tours prévus Komoot (dans les deux cas : liste avec vignettes, détail avant import : carte hors ligne, profil d'altitude, revêtement). Komoot n'a pas d'API publique : Spoor utilise l'API interne des applis Komoot (même méthode que KomootGPX), que Komoot peut changer ou bloquer à tout moment. Le mot de passe sert une fois et n'est pas gardé ; le jeton renvoyé est chiffré par le Keystore Android.
 - Virages déduits de la forme du tracé (changement de direction de plus de 35°, sans noms de rue), alerte 150 m avant chaque virage, alerte hors tracé, sens inverse.
 - Cartes hors ligne téléchargées par région ou pays (Mapsforge, données OpenStreetMap de download.mapsforge.org), en couleur sur fond noir : forêts, prairies, eau, points d'eau et sources, pistes et sentiers distincts.
 - Pentes : le tracé suivi change de couleur selon la pente (orange sous 4 %, puis de plus en plus rouge à 8 % et 12 %). Sans itinéraire, les routes autour de soi montrent aussi leurs pentes, grâce au relief (SRTM, environ 3 Mo par dalle de 1°) à télécharger depuis **Cartes hors ligne**.

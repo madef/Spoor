@@ -233,7 +233,7 @@ class RouteActivity : Activity() {
     }
 }
 
-/** Itinéraires Strava : liste, import en un appui. */
+/** Itinéraires Strava : liste avec vignettes, appui = aperçu avant import (TourPreviewActivity). */
 class StravaRoutesActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
@@ -256,28 +256,43 @@ class StravaRoutesActivity : Activity() {
                         "pour autoriser la lecture des itinéraires."
                 }
                 result.onSuccess { items ->
-                    status.text = if (items.isEmpty()) "Aucun itinéraire dans ton compte Strava." else "${items.size} itinéraire(s). Un appui pour importer."
+                    status.text = if (items.isEmpty()) "Aucun itinéraire dans ton compte Strava." else "${items.size} itinéraire(s). Un appui pour voir le détail."
                     val known = routes.list().map { it.id }.toSet()
+                    val thumbs = mutableListOf<Pair<Strava.RouteSummary, android.widget.ImageView>>()
                     items.forEach { s ->
-                        val id = "strava-${s.id}"
-                        val summary = "${km(s.distanceM)} · D+ ${s.gainM.toInt()} m" + if (id in known) " · déjà importé" else ""
-                        list.add(listItem(s.name, summary) { importRoute(strava, routes, s, id, status) })
+                        val summary = listOfNotNull(
+                            km(s.distanceM), "D+ ${s.gainM.toInt()} m", s.sport.ifEmpty { null },
+                            if ("strava-${s.id}" in known) "déjà importé" else null,
+                        ).joinToString(" · ")
+                        val item = listItem(s.name, summary) {
+                            startActivity(Intent(this, TourPreviewActivity::class.java)
+                                .putExtra(TourPreviewActivity.EXTRA_ID, s.id).putExtra(TourPreviewActivity.EXTRA_NAME, s.name)
+                                .putExtra(TourPreviewActivity.EXTRA_SOURCE, TourPreviewActivity.SOURCE_STRAVA))
+                        }
+                        val r = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+                        val thumb = android.widget.ImageView(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+                        r.addView(thumb, LinearLayout.LayoutParams(dp(96), dp(72)).apply { setMargins(0, 0, dp(12), 0) })
+                        r.add(item, 1f)
+                        r.setOnClickListener { item.performClick() }
+                        list.add(r)
+                        thumbs += s to thumb
+                    }
+                    // Vignettes à partir du tracé simplifié fourni avec la liste : aucune requête de plus.
+                    val w = dp(96); val h = dp(72)
+                    thread(name = "strava-vignettes") {
+                        for ((s, v) in thumbs) {
+                            if (isDestroyed) break
+                            if (s.polyline.isEmpty()) continue
+                            val key = "strava-${s.id}-${s.polyline.hashCode().toUInt()}"
+                            val bmp = runCatching {
+                                RideTrack.cachedThumbnail(this, key, w, h) {
+                                    Strava.decodePolyline(s.polyline).let { (la, lo) -> if (la.size >= 2) RideTrack.fromPoints(la, lo, null) else null }
+                                }
+                            }.getOrNull() ?: continue
+                            main.post { if (!isDestroyed) v.setImageBitmap(bmp) }
+                        }
                     }
                 }
-            }
-        }
-    }
-
-    private fun importRoute(strava: Strava, routes: Routes, s: Strava.RouteSummary, id: String, status: TextView) {
-        status.text = "Import de « ${s.name} »…"
-        thread(name = "strava-import") {
-            val result = runCatching { routes.importGpx(strava.routeGpx(s.id), s.name, "Strava", id) }
-            main.post {
-                result.onSuccess {
-                    startActivity(Intent(this, RouteActivity::class.java).putExtra(RouteActivity.EXTRA_ID, it.id))
-                    finish()
-                }
-                result.onFailure { status.text = "Import impossible : ${it.message}" }
             }
         }
     }

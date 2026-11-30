@@ -17,7 +17,7 @@ import kotlin.concurrent.thread
 
 /**
  * Komoot : connexion (e-mail + mot de passe, une fois), puis liste des tours prévus,
- * vignette du tracé, appui = détail du tour (KomootTourActivity) avant import.
+ * vignette du tracé, appui = détail du tour (TourPreviewActivity) avant import.
  */
 class KomootActivity : Activity() {
 
@@ -96,8 +96,8 @@ class KomootActivity : Activity() {
                             if ("komoot-${t.id}" in known) "déjà importé" else null,
                         ).joinToString(" · ")
                         val item = listItem(t.name, summary) {
-                            startActivity(Intent(this, KomootTourActivity::class.java)
-                                .putExtra(KomootTourActivity.EXTRA_ID, t.id).putExtra(KomootTourActivity.EXTRA_NAME, t.name))
+                            startActivity(Intent(this, TourPreviewActivity::class.java)
+                                .putExtra(TourPreviewActivity.EXTRA_ID, t.id).putExtra(TourPreviewActivity.EXTRA_NAME, t.name))
                         }
                         val r = row().apply { gravity = Gravity.CENTER_VERTICAL }
                         val thumb = ImageView(this).apply { setBackgroundColor(Color.BLACK) }

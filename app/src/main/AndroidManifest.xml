@@ -115,10 +115,10 @@
             android:parentActivityName=".RoutesActivity" />
 
         <activity
-            android:name=".KomootTourActivity"
+            android:name=".TourPreviewActivity"
             android:exported="false"
-            android:label="Tour Komoot"
-            android:parentActivityName=".KomootActivity" />
+            android:label="Aperçu"
+            android:parentActivityName=".RoutesActivity" />
 
         <activity
             android:name=".StravaRoutesActivity"

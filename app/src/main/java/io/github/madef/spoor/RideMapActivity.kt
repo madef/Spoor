@@ -23,10 +23,15 @@ object TrackCache {
     fun get(context: Context, n: String): RideTrack? {
         if (n == name) return track
         Dem.init(context)
-        // Clés « route:<id> » (itinéraire enregistré) et « komoot:<id> » (tour Komoot vu avant import).
-        if (n.startsWith("route:") || n.startsWith("komoot:")) {
+        // Clés « route:<id> » (itinéraire enregistré), « komoot:<id> » et « strava:<id> » (aperçu avant import).
+        if (n.startsWith("route:") || n.startsWith("komoot:") || n.startsWith("strava:")) {
+            val gpx = when {
+                n.startsWith("komoot:") -> Komoot(context).cachedGpx(n.removePrefix("komoot:"))
+                n.startsWith("strava:") -> Strava(context).cachedRouteGpx(n.removePrefix("strava:"))
+                else -> null
+            }
             val t = if (n.startsWith("route:")) Routes(context).load(n.removePrefix("route:"))?.let { RideTrack.fromPoints(it.lat, it.lon, it.ele) }
-            else Komoot(context).cachedGpx(n.removePrefix("komoot:"))?.let { g -> GpxReader.parse(g).let { RideTrack.fromPoints(it.lat, it.lon, it.ele) } }
+            else gpx?.let { g -> runCatching { GpxReader.parse(g) }.getOrNull()?.let { RideTrack.fromPoints(it.lat, it.lon, it.ele) } }
             name = n; track = t
             return t
         }
