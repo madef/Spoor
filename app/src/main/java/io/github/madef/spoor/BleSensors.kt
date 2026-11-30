@@ -13,9 +13,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.VibratorManager
 import java.util.UUID
+
+/** Opération GATT en attente. */
+sealed class GattOp {
+    class Subscribe(val d: BluetoothGattDescriptor, val value: ByteArray) : GattOp()
+    class Write(val c: BluetoothGattCharacteristic, val bytes: ByteArray) : GattOp()
+}
 
 /** UUID des services et caractéristiques reconnus. */
 object Uuids {
@@ -33,6 +37,10 @@ object Uuids {
     // Service radar Garmin Varia (propriétaire, rétro-ingénié par des projets libres).
     val RADAR_SERVICE: UUID = UUID.fromString("6a4e3200-667b-11e3-949a-0800200c9a66")
     val RADAR_MEASUREMENT: UUID = UUID.fromString("6a4e3203-667b-11e3-949a-0800200c9a66")
+    // Service de commande Varia : écriture des modes de lumière (2f11) et état du mode (2f14).
+    val CONTROL_SERVICE: UUID = UUID.fromString("6a4e2f00-667b-11e3-949a-0800200c9a66")
+    val CONTROL_POINT: UUID = UUID.fromString("6a4e2f11-667b-11e3-949a-0800200c9a66")
+    val CONTROL_STATE: UUID = UUID.fromString("6a4e2f14-667b-11e3-949a-0800200c9a66")
 
     fun kindOf(services: Collection<UUID>): String = when {
         POWER_SERVICE in services -> Kinds.POWER
@@ -136,7 +144,10 @@ class BleSensors(private val context: Context, private val settings: Settings) {
         private var needsBond = false
         private var hasRadar = false
         private var lastVehicles = 0
-        private val pending = ArrayDeque<BluetoothGattDescriptor>()
+        /** Opérations GATT en file : Android n'en accepte qu'une à la fois. */
+        private val pending = ArrayDeque<GattOp>()
+        private var busy = false
+        private var control: BluetoothGattCharacteristic? = null
         private val subscribed = mutableListOf<String>()
         private val powerCrank = CrankCounter()
         private val cscCrank = CrankCounter()
@@ -198,11 +209,15 @@ class BleSensors(private val context: Context, private val settings: Settings) {
                 g.close()
                 if (gatt === g) gatt = null
                 pending.clear()
+                busy = false
                 subscribed.clear()
+                control = null
                 if (hasRadar) {
                     hasRadar = false
                     Hub.radarConnected = false
                     Hub.radarDistances = emptyList()
+                    Varia.lightWriter = null
+                    Varia.onConnected(false)
                 }
                 // 5 / 15 : authentification insuffisante ; 19 : coupé par le capteur (souvent faute d'appairage).
                 if (status == 5 || status == 15 || (status == 19 && sensor.kind == Kinds.RADAR)) needsBond = true
@@ -222,14 +237,33 @@ class BleSensors(private val context: Context, private val settings: Settings) {
                 Uuids.RADAR_SERVICE to Uuids.RADAR_MEASUREMENT,
             )
             pending.clear()
+            busy = false
+            ready = false
+            control = null
             subscribed.clear()
             Hub.log("${sensor.name} : services ${g.services.joinToString { it.uuid.toString().substring(0, 8) }}")
             for ((serviceId, charId) in targets) {
                 val c = g.getService(serviceId)?.getCharacteristic(charId) ?: continue
                 g.setCharacteristicNotification(c, true)
                 val d = c.getDescriptor(Uuids.CCCD) ?: continue
-                pending.add(d)
+                pending.add(GattOp.Subscribe(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE))
                 subscribed.add(labelFor(charId))
+            }
+            // Radar Varia : commande de la lumière, si le service existe.
+            if (g.getService(Uuids.RADAR_SERVICE) != null) {
+                val svc = g.getService(Uuids.CONTROL_SERVICE)
+                svc?.getCharacteristic(Uuids.CONTROL_STATE)?.let { c ->
+                    g.setCharacteristicNotification(c, true)
+                    c.getDescriptor(Uuids.CCCD)?.let { pending.add(GattOp.Subscribe(it, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) }
+                }
+                svc?.getCharacteristic(Uuids.CONTROL_POINT)?.let { c ->
+                    control = c
+                    if (c.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) {
+                        g.setCharacteristicNotification(c, true)
+                        c.getDescriptor(Uuids.CCCD)?.let { pending.add(GattOp.Subscribe(it, BluetoothGattDescriptor.ENABLE_INDICATION_VALUE)) }
+                    }
+                }
+                Hub.log("${sensor.name} : commande de lumière ${if (control != null) "trouvée" else "absente"}")
             }
             if (pending.isEmpty()) {
                 val found = g.services.joinToString { it.uuid.toString().substring(0, 8) }
@@ -240,25 +274,71 @@ class BleSensors(private val context: Context, private val settings: Settings) {
             writeNext(g)
         }
 
+        private var ready = false
+
         private fun writeNext(g: BluetoothGatt) {
-            val d = pending.removeFirstOrNull()
-            if (d == null) {
-                if ("radar" in subscribed) {
-                    hasRadar = true
-                    Hub.radarConnected = true
+            val op = pending.removeFirstOrNull()
+            if (op == null) {
+                busy = false
+                if (!ready) {
+                    ready = true
+                    onReady(g)
                 }
-                setStatus("reçoit : ${subscribed.joinToString()}")
                 return
             }
-            val value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-            if (Build.VERSION.SDK_INT >= 33) {
-                g.writeDescriptor(d, value)
-            } else {
-                @Suppress("DEPRECATION")
-                d.value = value
-                @Suppress("DEPRECATION")
-                g.writeDescriptor(d)
+            busy = true
+            val ok = when (op) {
+                is GattOp.Subscribe -> if (Build.VERSION.SDK_INT >= 33) {
+                    g.writeDescriptor(op.d, op.value) == BluetoothGatt.GATT_SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    op.d.value = op.value
+                    @Suppress("DEPRECATION")
+                    g.writeDescriptor(op.d)
+                }
+                is GattOp.Write -> if (Build.VERSION.SDK_INT >= 33) {
+                    g.writeCharacteristic(op.c, op.bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    op.c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    @Suppress("DEPRECATION")
+                    op.c.value = op.bytes
+                    @Suppress("DEPRECATION")
+                    g.writeCharacteristic(op.c)
+                }
             }
+            if (!ok) {
+                Hub.log("${sensor.name} : opération Bluetooth refusée par Android")
+                handler.postDelayed({ writeNext(g) }, 200)
+            }
+        }
+
+        /** Abonnements terminés. */
+        private fun onReady(g: BluetoothGatt) {
+            if ("radar" in subscribed) {
+                hasRadar = true
+                Hub.radarConnected = true
+                Varia.onConnected(true)
+                val c = control
+                if (c != null) {
+                    Varia.lightWriter = { bytes ->
+                        handler.post {
+                            if (gatt === g) {
+                                pending.add(GattOp.Write(c, bytes))
+                                if (!busy) writeNext(g)
+                            }
+                        }
+                    }
+                    Varia.send()
+                }
+            }
+            setStatus("reçoit : ${subscribed.joinToString()}" + if (control != null) ", lumière" else "")
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            Hub.log("${sensor.name} : commande ${if (status == BluetoothGatt.GATT_SUCCESS) "acceptée" else "refusée (code $status)"}")
+            if (status == 5 || status == 15) needsBond = true
+            writeNext(g)
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
@@ -293,6 +373,8 @@ class BleSensors(private val context: Context, private val settings: Settings) {
                     Uuids.POWER_MEASUREMENT -> parsePower(v)
                     Uuids.CSC_MEASUREMENT -> parseCsc(v)
                     Uuids.RADAR_MEASUREMENT -> parseRadar(v)
+                    Uuids.CONTROL_STATE -> Varia.onModeState(v)
+                    Uuids.CONTROL_POINT -> Hub.log("${sensor.name} : réponse lumière ${hex(v)}")
                 }
                 Hub.notifyData()
             } catch (e: IndexOutOfBoundsException) {
@@ -330,31 +412,20 @@ class BleSensors(private val context: Context, private val settings: Settings) {
             }
         }
 
-        /**
-         * Décodage supposé du radar Varia : 1 octet d'en-tête puis 3 octets par véhicule
-         * (identifiant, distance en m, vitesse). À vérifier sur le vrai capteur.
-         */
+        /** Flux V1 du radar Varia, décodé par [Varia]. */
         private fun parseRadar(v: ByteArray) {
-            val count = (v.size - 1) / 3
-            val distances = (0 until count).map { u8(v, 2 + it * 3) }
-            Hub.radarSummary = if (count == 0) {
-                "aucun véhicule  [${hex(v)}]"
-            } else {
-                "$count véhicule(s), plus proche ≈ ${distances.minOrNull()} m  [${hex(v)}]"
-            }
+            Varia.onV1(v)
+            val list = Varia.vehicles()
+            val count = list.size
+            Hub.radarSummary = if (count == 0) "aucun véhicule  [${hex(v)}]"
+            else "$count véhicule(s), plus proche ${list.first().distanceM} m, approche ${list.first().closingKmh.toInt()} km/h  [${hex(v)}]"
             Hub.radarAt = SystemClock.elapsedRealtime()
             Hub.radarVehicles = count
-            Hub.radarDistances = distances.sorted()
+            Hub.radarDistances = list.map { it.distanceM }
             if (count != lastVehicles) {
-                Hub.log(if (count > lastVehicles) "RADAR : $count véhicule(s), plus proche ≈ ${distances.minOrNull()} m" else "RADAR : $count véhicule(s)")
-                if (count > lastVehicles) alert()
+                Hub.log(if (count > lastVehicles) "RADAR : $count véhicule(s), plus proche ${list.first().distanceM} m" else "RADAR : $count véhicule(s)")
                 lastVehicles = count
             }
-        }
-
-        private fun alert() {
-            val vm = context.getSystemService(VibratorManager::class.java) ?: return
-            vm.defaultVibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 150, 100, 150), -1))
         }
 
         private fun labelFor(charId: UUID) = when (charId) {

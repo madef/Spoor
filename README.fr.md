@@ -17,7 +17,8 @@
 | Pause automatique, relevé batterie, vent et température, puissance estimée, baromètre | Fait, pas encore validé |
 | Connexion Komoot (liste des tours prévus, import en itinéraire), API non officielle | Fait, pas encore validé |
 | Connexion Strava (vélos, poids, envoi automatique au-delà de 10 m parcourus, distance et temps minimum réglables) | Fait, pas encore validé |
-| Radar Garmin Varia | Appairage et affichage faits ; décodage des données supposé, à vérifier sur le vrai radar |
+| Radar Garmin Varia | Fait (flux V1 décodé d'après les notes libres bike-radar-docs) ; pas encore validé sur la route |
+| Lumière du Varia | Faite (marche/arrêt et modes depuis le menu rapide) ; commande relevée sur un RearVue 820, pas encore validée sur un RTL515 |
 | Écran « Sorties » (liste, totaux, détail, sans carte) | Fait, pas encore validé |
 | Navigation étape par étape et cartes hors ligne | En cours sur une branche séparée (voir plus bas) |
 
@@ -26,7 +27,7 @@
 - Une seule page, orange sur noir. Chaque donnée est une tuile de même taille ; vous choisissez lesquelles s'affichent et dans quel ordre (**Champs de l'écran**). Chaque champ peut être *toujours affiché*, *affiché si le capteur émet* ou *masqué*.
 - Champs : puissance (3 s et moyenne), vitesse (et moyenne), cadence (et moyenne), cardio (et moyenne), dénivelé positif, temps en mouvement (et durée totale), distance, heure, vent (sens par rapport à vous, réel et ressenti), température extérieure.
 - Barre d'état : précision GPS ou satellites, pause, capteurs, radar.
-- Bandeau radar vertical à droite quand un Varia est connecté (le vélo en bas, 150 m en haut, un point par véhicule).
+- Bandeau radar vertical à droite quand un Varia est enregistré (le vélo en bas, 150 m en haut, une petite voiture par véhicule) : vert 3 s quand la route redevient libre, orange quand un véhicule approche, rouge quand il arrive plus vite que le seuil (30 km/h par défaut). Contour en pointillés si le radar est perdu.
 - Une zone carte s'affiche à la demande. Elle est vide dans cette version (« carte : bientôt »).
 - **Retour au premier plan** : si une autre appli recouvre l'écran de sortie pendant une sortie, Spoor revient au bout de 30 s (réglable, 0 = jamais), seulement écran allumé et déverrouillé, hors appel, et si aucun autre écran de Spoor n'est ouvert. Il faut autoriser « Afficher par-dessus les autres applis » (Réglages → Autorisations).
 - **Mode éco** : écran entièrement noir, puis Android éteint l'écran. Après un réveil, Spoor repasse en éco au bout de 10 s (réglable, 0 = jamais).
@@ -49,7 +50,7 @@ Le capteur de proximité (en haut de l'écran) est lu par un service au premier 
 ### Capteurs (Bluetooth LE uniquement, pas d'ANT+)
 
 - Écran **Capteurs** : recherche, ajout, retrait. Profils standard : puissance (0x1818 : puissance et cadence, ex. Favero Assioma), cardio (0x180D), vitesse et cadence (0x1816).
-- Radar Garmin Varia par son service propriétaire. Spoor demande d'abord l'appairage Bluetooth, que le radar exige. Chaque nouveau véhicule déclenche une vibration.
+- Radar Garmin Varia par son service propriétaire. Spoor demande d'abord l'appairage Bluetooth, que le radar exige. Bip à l'arrivée d'un véhicule, double bip s'il arrive vite, vibration au choix, et réveil de l'écran (éco ou éteint) pour un véhicule rapide. La lumière arrière se commande depuis le menu rapide (marche/arrêt, modes fixe et peloton ; clignotants seulement si activés dans les réglages) et est éteinte au départ de chaque sortie par défaut.
 - Sans capteur de puissance, Spoor affiche une **puissance estimée** à partir de la vitesse, de la pente, du vent, de la température, de l'altitude et du poids du cycliste et du vélo. C'est une estimation (±15 à 25 %).
 - Le baromètre du téléphone, s'il existe, donne une altitude plus stable pour la pente et le dénivelé.
 
@@ -133,6 +134,7 @@ L'appli principale n'a aucune dépendance tierce : l'interface est construite en
 | `SpoorService.kt` | Service au premier plan : capteurs, GPS, proximité, enregistrement, pause automatique |
 | `RideActivity.kt`, `RideView.kt` | Écran de sortie, gestes, verrouillage du tactile, mode éco |
 | `BleSensors.kt` | Connexion et décodage Bluetooth LE (puissance, cardio, vitesse/cadence, radar) |
+| `Varia.kt` | Radar Varia (véhicules, vitesse d'approche, alertes) et modes de la lumière |
 | `ProximityGestures.kt` | Passage simple, double passage, main posée |
 | `GpsTracker.kt`, `GpxRecorder.kt` | GPS et fichier GPX |
 | `Rides.kt`, `RidesActivity.kt`, `RideDetailActivity.kt` | Écran des sorties : lecture des GPX, totaux, détail, partage |

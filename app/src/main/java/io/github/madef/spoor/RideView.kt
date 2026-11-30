@@ -110,8 +110,8 @@ class RideView(context: Context, private val settings: Settings) : View(context)
 
         val pad = dp(14f)
         val kinds = settings.sensors.map { it.kind }.toSet()
-        val hasRadar = Hub.radarConnected
-        val radarW = if (hasRadar) dp(16f) else 0f
+        val hasRadar = Hub.radarConnected || Kinds.RADAR in kinds
+        val radarW = if (hasRadar) dp(30f) else 0f
         val left = pad
         val right = width - pad - radarW - (if (hasRadar) dp(8f) else 0f)
         var top = pad
@@ -310,24 +310,71 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         labelPaint.letterSpacing = 0.12f
     }
 
-    /** Bandeau radar vertical : le vélo en bas, 150 m en haut, un point par véhicule. */
+    private val green = Color.rgb(0x3D, 0xDC, 0x6A)
+    private val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val bandFill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val carPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    /**
+     * Bandeau radar vertical, façon compteurs classiques : le vélo en bas, 150 m en haut,
+     * une petite voiture par véhicule. Vert un instant quand la route redevient libre,
+     * orange quand un véhicule approche, rouge quand il arrive vite.
+     */
     private fun drawRadar(c: Canvas, x: Float, top: Float, w: Float, bottom: Float) {
-        val cx = x + w / 2
-        val vehicles = Hub.radarDistances
-        linePaint.color = if (vehicles.isNotEmpty()) amberDim else amberFaint
-        c.drawLine(cx, top, cx, bottom, linePaint)
-        linePaint.color = amberFaint
-        for (d in vehicles) {
-            val frac = (d.coerceIn(0, 150) / 150f)
-            val y = bottom - frac * (bottom - top)
-            dotPaint.color = if (d < 40) alert else amber
-            c.drawCircle(cx, y, w / 2, dotPaint)
+        val state = Varia.state()
+        val col = when (state) {
+            RadarState.CLEAR -> green
+            RadarState.APPROACH -> amber
+            RadarState.FAST -> alert
+            RadarState.NONE -> amberFaint
         }
-        if (!Hub.radarConnected) {
+        val r = RectF(x + dp(1f), top, x + w - dp(1f), bottom)
+        val radius = w / 2
+        if (state != RadarState.NONE) {
+            // Teinte légère qui monte depuis le vélo, pas de surface pleine.
+            bandFill.shader = android.graphics.LinearGradient(0f, bottom, 0f, top + (bottom - top) * 0.3f,
+                Color.argb(70, Color.red(col), Color.green(col), Color.blue(col)), Color.TRANSPARENT,
+                android.graphics.Shader.TileMode.CLAMP)
+            c.drawRoundRect(r, radius, radius, bandFill)
+        }
+        bandPaint.color = col
+        bandPaint.strokeWidth = dp(if (state == RadarState.NONE) 1.5f else 2.5f)
+        bandPaint.pathEffect = if (Varia.connected) null else android.graphics.DashPathEffect(floatArrayOf(dp(6f), dp(6f)), 0f)
+        c.drawRoundRect(r, radius, radius, bandPaint)
+        bandPaint.pathEffect = null
+
+        // Le vélo, en bas.
+        val cx = x + w / 2
+        val bikeY = bottom - dp(14f)
+        carPaint.color = amber
+        carPaint.strokeWidth = dp(2f)
+        c.drawCircle(cx, bikeY - dp(5f), dp(3f), carPaint)
+        c.drawLine(cx, bikeY - dp(2f), cx, bikeY + dp(8f), carPaint)
+        c.drawLine(cx - dp(4f), bikeY + dp(2f), cx + dp(4f), bikeY + dp(2f), carPaint)
+
+        if (!Varia.connected) {
             labelPaint.textSize = dp(10f)
             labelPaint.textAlign = Paint.Align.CENTER
-            c.drawText("—", cx, bottom, labelPaint)
+            labelPaint.color = amberDim
+            c.drawText("—", cx, top + dp(16f), labelPaint)
             labelPaint.textAlign = Paint.Align.LEFT
+            return
+        }
+        // Les véhicules : petite voiture vue de dessus, placée selon sa distance.
+        val zoneTop = top + dp(16f)
+        val zoneBottom = bikeY - dp(16f)
+        val cw = w * 0.52f
+        val ch = cw * 1.4f
+        for (v in Varia.vehicles()) {
+            val frac = v.distanceM.coerceIn(0, 150) / 150f
+            val y = zoneBottom - frac * (zoneBottom - zoneTop)
+            carPaint.color = if (v.fast) alert else amber
+            carPaint.strokeWidth = dp(2f)
+            val cr = RectF(cx - cw / 2, y - ch / 2, cx + cw / 2, y + ch / 2)
+            c.drawRoundRect(cr, cw * 0.3f, cw * 0.3f, carPaint)
+            carPaint.strokeWidth = dp(1.5f)
+            c.drawLine(cr.left + cw * 0.18f, cr.top + ch * 0.3f, cr.right - cw * 0.18f, cr.top + ch * 0.3f, carPaint)
+            c.drawLine(cr.left + cw * 0.18f, cr.bottom - ch * 0.25f, cr.right - cw * 0.18f, cr.bottom - ch * 0.25f, carPaint)
         }
     }
 

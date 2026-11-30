@@ -46,6 +46,13 @@ class RideActivity : Activity() {
         if ((a == NavAlert.APPROACH || a == NavAlert.OFF_ROUTE) && view.eco && settings.navWake) wakeFromEco(withMap = false)
         view.invalidate()
     }
+    /** Véhicule rapide : on sort de l'éco pour montrer le radar. */
+    private val onRadar: (RadarEvent) -> Unit = { e ->
+        handler.post {
+            if (e == RadarEvent.FAST && view.eco && settings.radarWake) wakeFromEco(withMap = false)
+            view.invalidate()
+        }
+    }
     private val ticker = object : Runnable {
         override fun run() {
             if (!view.eco) view.invalidate()
@@ -104,6 +111,7 @@ class RideActivity : Activity() {
         Hub.addDataListener(refresh)
         Hub.addGestureListener(onGesture)
         Navigator.addAlertListener(onNavAlert)
+        Varia.addListener(onRadar)
         handler.post(ticker)
         applyFullscreen()
         if (SystemClock.elapsedRealtime() - Hub.wokeAt < 5000) {
@@ -126,6 +134,7 @@ class RideActivity : Activity() {
         Hub.removeDataListener(refresh)
         Hub.removeGestureListener(onGesture)
         Navigator.removeAlertListener(onNavAlert)
+        Varia.removeListener(onRadar)
         handler.removeCallbacks(ticker)
         super.onPause()
     }

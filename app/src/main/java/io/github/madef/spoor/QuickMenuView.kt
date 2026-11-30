@@ -28,7 +28,7 @@ class QuickMenuView(context: Context, private val actions: Actions) : View(conte
         fun closed()
     }
 
-    private enum class Page { MAIN, ROUTES, CONFIRM }
+    private enum class Page { MAIN, ROUTES, CONFIRM, LIGHT }
 
     private class Item(val title: String, val sub: String? = null, val danger: Boolean = false, val routeId: String? = null, val action: () -> Unit)
 
@@ -81,7 +81,18 @@ class QuickMenuView(context: Context, private val actions: Actions) : View(conte
     private fun showMain() {
         page = Page.MAIN
         val active = Navigator.route
-        items = listOf(
+        val light = mutableListOf<Item>()
+        if (Varia.lightAvailable) {
+            val settings = Settings(context)
+            val onMode = LightMode.of(settings.lightOnMode)?.takeIf { it != LightMode.OFF } ?: LightMode.SOLID
+            light += if (Varia.isOn) {
+                Item("Éteindre la lumière", "Allumée : ${Varia.desired.label}") { Varia.setLight(LightMode.OFF); showMain() }
+            } else {
+                Item("Allumer la lumière", "Mode ${onMode.label}") { Varia.setLight(onMode); showMain() }
+            }
+            light += Item("Mode de la lumière", if (Varia.isOn) Varia.desired.label else "Éteinte") { showLight() }
+        }
+        items = light + listOf(
             Item("Réactiver le tactile", "Pour toucher l'écran") { close(); actions.unlockTouch() },
             Item("Choisir un itinéraire", active?.name ?: "Aucun itinéraire suivi") { showRoutes() },
             Item("Terminer la sortie", "Enregistre la trace", danger = true) { showConfirm() },
@@ -116,6 +127,23 @@ class QuickMenuView(context: Context, private val actions: Actions) : View(conte
         touchTimer()
     }
 
+    /** Modes de la lumière : fixes seulement, clignotants si activés dans les réglages. */
+    private fun showLight() {
+        page = Page.LIGHT
+        val settings = Settings(context)
+        val modes = LightMode.entries.filter { it != LightMode.OFF && (!it.flash || settings.lightFlashModes) }
+        items = modes.map { m ->
+            val on = Varia.desired == m
+            Item(m.label, if (on) "allumée dans ce mode" else m.sub) {
+                settings.lightOnMode = m.name
+                Varia.setLight(m)
+                showMain()
+            }
+        } + Item("Retour") { showMain() }
+        focus = modes.indexOf(Varia.desired).coerceAtLeast(0)
+        touchTimer()
+    }
+
     private fun showConfirm() {
         page = Page.CONFIRM
         items = listOf(
@@ -146,7 +174,7 @@ class QuickMenuView(context: Context, private val actions: Actions) : View(conte
         val pad = dp(16f)
         var y = pad + dp(6f)
         title.textSize = dp(15f); title.letterSpacing = 0.14f; title.color = amberDim
-        val header = when (page) { Page.MAIN -> "MENU"; Page.ROUTES -> "ITINÉRAIRE"; Page.CONFIRM -> "TERMINER LA SORTIE ?" }
+        val header = when (page) { Page.MAIN -> "MENU"; Page.ROUTES -> "ITINÉRAIRE"; Page.CONFIRM -> "TERMINER LA SORTIE ?"; Page.LIGHT -> "LUMIÈRE VARIA" }
         c.drawText(header, pad, y + dp(14f), title)
         title.letterSpacing = 0f
         y += dp(30f)

@@ -39,6 +39,14 @@ class SettingsActivity : Activity() {
         root.add(section("NAVIGATION"))
         root.add(check("Rallumer l'écran à 150 m d'un virage et hors tracé", settings.navWake) { settings.navWake = it })
 
+        root.add(section("RADAR ET LUMIÈRE VARIA"))
+        startItem = root.add(listItem("Lumière au départ d'une sortie", startLabel()) { chooseStart() }) as LinearLayout
+        root.add(check("Proposer les modes clignotants (Jour, Nuit) dans le menu", settings.lightFlashModes) { settings.lightFlashModes = it })
+        root.add(check("Bip à l'arrivée d'un véhicule (double bip s'il arrive vite)", settings.radarBeep) { settings.radarBeep = it })
+        root.add(check("Vibration à l'arrivée d'un véhicule", settings.radarVibrate) { settings.radarVibrate = it })
+        root.add(check("Rallumer l'écran quand un véhicule arrive vite", settings.radarWake) { settings.radarWake = it })
+        root.add(numberField("Bande rouge au-delà de (km/h d'approche)", settings.radarFastKmh.toLong()) { settings.radarFastKmh = it.toInt() })
+
         root.add(section("CARTE AUTOMATIQUE"))
         root.add(text("La carte s'affiche seule quand elle sert, puis disparaît. Un passage de main la garde affichée.", 14f))
         root.add(check("Avant chaque virage (navigation)", settings.autoMapTurns) { settings.autoMapTurns = it })
@@ -72,6 +80,27 @@ class SettingsActivity : Activity() {
     }
 
     private lateinit var overlayItem: LinearLayout
+    private lateinit var startItem: LinearLayout
+
+    private fun startModes() = listOf(LightMode.OFF, LightMode.SOLID, LightMode.PELOTON) +
+        (if (settings.lightFlashModes) listOf(LightMode.DAY_FLASH, LightMode.NIGHT_FLASH) else emptyList())
+
+    private fun startLabel() = (LightMode.of(settings.lightAtStart) ?: LightMode.OFF).label
+
+    private fun chooseStart() {
+        val modes = startModes()
+        val current = modes.indexOf(LightMode.of(settings.lightAtStart)).coerceAtLeast(0)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Lumière au départ")
+            .setSingleChoiceItems(modes.map { it.label }.toTypedArray(), current) { d, which ->
+                settings.lightAtStart = modes[which].name
+                (0 until startItem.childCount).map { startItem.getChildAt(it) }
+                    .filterIsInstance<android.widget.TextView>().getOrNull(1)?.text = startLabel()
+                d.dismiss()
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
 
     override fun onResume() {
         super.onResume()

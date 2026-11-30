@@ -206,4 +206,39 @@ class Settings(context: Context) {
     var mapSpanM: Int
         get() = prefs.getInt("mapSpanM", 600)
         set(v) = prefs.edit().putInt("mapSpanM", v).apply()
+
+    /** Lumière Varia au départ d'une sortie : type de mode (voir LightMode), Éteinte par défaut. */
+    var lightAtStart: String
+        get() = prefs.getString("lightAtStart", LightMode.OFF.name)!!
+        set(v) = prefs.edit().putString("lightAtStart", v).apply()
+
+    /** Mode utilisé quand on rallume la lumière. */
+    var lightOnMode: String
+        get() = prefs.getString("lightOnMode", LightMode.SOLID.name)!!
+        set(v) = prefs.edit().putString("lightOnMode", v).apply()
+
+    /** Proposer les modes clignotants dans le menu rapide. */
+    var lightFlashModes: Boolean
+        get() = prefs.getBoolean("lightFlashModes", false)
+        set(v) = prefs.edit().putBoolean("lightFlashModes", v).apply()
+
+    /** Radar : bip à l'arrivée d'un véhicule (double bip s'il arrive vite). */
+    var radarBeep: Boolean
+        get() = prefs.getBoolean("radarBeep", true)
+        set(v) = prefs.edit().putBoolean("radarBeep", v).apply()
+
+    /** Radar : vibration à l'arrivée d'un véhicule. */
+    var radarVibrate: Boolean
+        get() = prefs.getBoolean("radarVibrate", false)
+        set(v) = prefs.edit().putBoolean("radarVibrate", v).apply()
+
+    /** Radar : rallumer l'écran (éco ou éteint) quand un véhicule arrive vite. */
+    var radarWake: Boolean
+        get() = prefs.getBoolean("radarWake", true)
+        set(v) = prefs.edit().putBoolean("radarWake", v).apply()
+
+    /** Radar : vitesse d'approche (km/h, relative au vélo) à partir de laquelle la bande passe au rouge. */
+    var radarFastKmh: Int
+        get() = prefs.getInt("radarFastKmh", 30)
+        set(v) = prefs.edit().putInt("radarFastKmh", v).apply()
 }

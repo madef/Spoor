@@ -17,7 +17,8 @@
 | Auto-pause, battery log, wind and temperature, estimated power, barometer | Built, not yet validated |
 | Strava connection (bikes, weight, automatic upload above 10 m ridden, minimum distance and time adjustable) | Built, not yet validated |
 | Komoot connection (list of planned tours, import as route) — unofficial API | Built, not yet validated |
-| Garmin Varia radar | Pairing and display built; data decoding is a guess, to be checked on the real radar |
+| Garmin Varia radar | Built (V1 stream decoded after the open bike-radar-docs notes); not yet validated on the road |
+| Varia tail light control | Built (on/off and modes from the quick menu); command taken from notes on a RearVue 820, not yet validated on an RTL515 |
 | Rides screen (list, totals, details, no map) | Built, not yet validated |
 | Turn-by-turn navigation and offline maps | In progress on a separate branch (see below) |
 
@@ -26,7 +27,7 @@
 - One single page, orange on black. Each data field is a tile of the same size; you choose which fields appear and in which order (**Champs de l'écran**, screen fields). Each field can be *always shown*, *shown only when its sensor is sending*, or *hidden*.
 - Fields: power (3 s and average), speed (and average), cadence (and average), heart rate (and average), elevation gain, moving time (and total time), distance, clock, wind (direction relative to you, real and felt), outside temperature.
 - Status bar: GPS accuracy or satellites, pause, sensors, radar.
-- Vertical radar strip on the right when a Varia radar is connected (bike at the bottom, 150 m at the top, one dot per vehicle).
+- Vertical radar strip on the right when a Varia radar is paired (bike at the bottom, 150 m at the top, one small car per vehicle): green for 3 s when the road is clear again, orange when a vehicle approaches, red when it closes faster than the set threshold (30 km/h by default). Dashed outline when the radar is lost.
 - A map area can be shown on demand. It is an empty placeholder in this version ("map: soon").
 - **Back to front**: if another app covers the ride screen during a ride, Spoor comes back after 30 s (adjustable, 0 = never), only with the screen on and unlocked, outside calls, and when no other Spoor screen is open. Needs the "Display over other apps" permission (Réglages → permissions).
 - **Eco mode**: fully black screen, then Android turns the screen off. After a wake-up, Spoor goes back to eco after 10 s (adjustable, 0 = never).
@@ -49,7 +50,7 @@ The proximity sensor (top of the screen) is read by a foreground service, also w
 ### Sensors (Bluetooth LE only, no ANT+)
 
 - **Capteurs** (sensors) screen: scan, add, remove. Standard profiles: cycling power (0x1818: power and cadence, e.g. Favero Assioma), heart rate (0x180D), speed and cadence (0x1816).
-- Garmin Varia radar through its proprietary service. Spoor asks for Bluetooth pairing first, which the radar requires. Each new vehicle triggers a vibration.
+- Garmin Varia radar through its proprietary service. Spoor asks for Bluetooth pairing first, which the radar requires. Beep when a vehicle arrives, double beep when it is fast, optional vibration, and the screen wakes up (eco or off) for a fast vehicle. The tail light is switched from the quick menu (on/off, solid and peloton modes; flashing modes only if enabled in settings) and is off at the start of each ride by default.
 - Without a power meter, Spoor shows an **estimated power** from speed, slope, wind, temperature, altitude and the weight of rider and bike. It is an estimate (±15 to 25 %).
 - The phone's barometer, when present, gives a steadier altitude for slope and elevation gain.
 
@@ -133,6 +134,7 @@ The main app has no third-party dependency: the interface is built in code (no X
 | `SpoorService.kt` | Foreground service: sensors, GPS, proximity, recording, auto-pause |
 | `RideActivity.kt`, `RideView.kt` | Ride screen, gestures, touch lock, eco mode |
 | `BleSensors.kt` | Bluetooth LE connection and decoding (power, heart rate, speed/cadence, radar) |
+| `Varia.kt` | Varia radar tracking (vehicles, closing speed, alerts) and tail light modes |
 | `ProximityGestures.kt` | Single pass, double pass, hand held |
 | `GpsTracker.kt`, `GpxRecorder.kt` | GPS and GPX file |
 | `Rides.kt`, `RidesActivity.kt`, `RideDetailActivity.kt` | Rides screen: GPX reading, totals, details, sharing |

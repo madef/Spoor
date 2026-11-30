@@ -115,6 +115,14 @@ class SpoorService : Service(), SensorEventListener {
             Hub.log("Capteur de température : ${t.name}")
         }
 
+        // Radar et lumière Varia : mode de départ choisi dans les réglages (éteinte par défaut).
+        Varia.reset()
+        Varia.fastKmh = settings.radarFastKmh
+        Varia.desired = LightMode.of(settings.lightAtStart) ?: LightMode.OFF
+        Varia.reported = null
+        Varia.addListener(onRadar)
+        handler.post(radarTicker)
+
         ble = BleSensors(this, settings)
         ble.sync()
 
@@ -140,6 +148,63 @@ class SpoorService : Service(), SensorEventListener {
         }
         Navigator.addAlertListener(onNavAlert)
         if (hasLocation()) gps.start() else Hub.log("Localisation non autorisée : pas de GPS")
+    }
+
+    /** Vérifie l'état du radar deux fois par seconde (fin de passage d'un véhicule). */
+    private val radarTicker = object : Runnable {
+        override fun run() {
+            if (Varia.connected) {
+                Varia.tick()
+                Hub.notifyData()
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    private var tone: android.media.ToneGenerator? = null
+
+    /** Alertes du radar : bip, vibration, réveil de l'écran pour un véhicule rapide. */
+    private val onRadar: (RadarEvent) -> Unit = { e ->
+        handler.post {
+            val beep = settings.radarBeep
+            when (e) {
+                RadarEvent.VEHICLE -> {
+                    if (beep) beep(1)
+                    if (settings.radarVibrate) vibrate(longArrayOf(0, 150))
+                }
+                RadarEvent.FAST -> {
+                    if (beep) beep(2)
+                    if (settings.radarVibrate) vibrate(longArrayOf(0, 150, 100, 150))
+                    val screenOn = getSystemService(PowerManager::class.java).isInteractive
+                    if (!screenOn && settings.radarWake) wakeScreen()
+                }
+                RadarEvent.CLEAR -> {}
+                RadarEvent.LOST -> {
+                    Hub.log("Radar perdu")
+                    if (settings.radarVibrate) vibrate(longArrayOf(0, 400))
+                    if (beep) beep(3)
+                }
+            }
+            Hub.notifyData()
+        }
+    }
+
+    private fun beep(n: Int) {
+        try {
+            val t = tone ?: android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 90).also { tone = it }
+            val kind = when (n) {
+                1 -> android.media.ToneGenerator.TONE_PROP_BEEP
+                2 -> android.media.ToneGenerator.TONE_PROP_BEEP2
+                else -> android.media.ToneGenerator.TONE_SUP_ERROR
+            }
+            t.startTone(kind, if (n == 3) 400 else 200)
+        } catch (e: Exception) {
+            Hub.log("Bip impossible : ${e.message}")
+        }
+    }
+
+    private fun vibrate(pattern: LongArray) {
+        getSystemService(VibratorManager::class.java)?.defaultVibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
     }
 
     /** Annonces de navigation : vibration, et réveil de l'écran s'il est éteint. */
@@ -201,6 +266,10 @@ class SpoorService : Service(), SensorEventListener {
         Hub.serviceRunning = false
         ReturnToRide.cancel()
         Navigator.removeAlertListener(onNavAlert)
+        Varia.removeListener(onRadar)
+        handler.removeCallbacks(radarTicker)
+        tone?.release()
+        tone = null
         sensorManager?.unregisterListener(this)
         if (::gestures.isInitialized) gestures.cancel()
         if (::ble.isInitialized) ble.closeAll()
