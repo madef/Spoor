@@ -2,11 +2,14 @@ package io.github.madef.spoor
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.view.Gravity
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -14,7 +17,7 @@ import kotlin.concurrent.thread
 
 /**
  * Komoot : connexion (e-mail + mot de passe, une fois), puis liste des tours prévus,
- * import en un appui comme pour Strava.
+ * vignette du tracé, appui = détail du tour (KomootTourActivity) avant import.
  */
 class KomootActivity : Activity() {
 
@@ -81,35 +84,48 @@ class KomootActivity : Activity() {
                 if (isDestroyed) return@post
                 result.onFailure { status.text = "Lecture impossible : ${it.message}" }
                 result.onSuccess { items ->
-                    status.text = if (items.isEmpty()) "Aucun tour prévu dans ton compte Komoot." else "${items.size} tour(s) prévu(s). Un appui pour importer."
+                    status.text = if (items.isEmpty()) "Aucun tour prévu dans ton compte Komoot." else "${items.size} tour(s) prévu(s). Un appui pour voir le détail."
                     val known = routes.list().map { it.id }.toSet()
+                    val thumbs = mutableListOf<Pair<Komoot.TourSummary, ImageView>>()
                     items.forEach { t ->
-                        val id = "komoot-${t.id}"
                         val summary = listOfNotNull(
                             Fmt.km(t.distanceM),
                             if (t.gainM > 0) "D+ ${t.gainM.toInt()} m" else null,
                             Komoot.sportLabel(t.sport).ifEmpty { null },
                             t.date.ifEmpty { null },
-                            if (id in known) "déjà importé" else null,
+                            if ("komoot-${t.id}" in known) "déjà importé" else null,
                         ).joinToString(" · ")
-                        list.add(listItem(t.name, summary) { importTour(routes, t, id, status) })
+                        val item = listItem(t.name, summary) {
+                            startActivity(Intent(this, KomootTourActivity::class.java)
+                                .putExtra(KomootTourActivity.EXTRA_ID, t.id).putExtra(KomootTourActivity.EXTRA_NAME, t.name))
+                        }
+                        val r = row().apply { gravity = Gravity.CENTER_VERTICAL }
+                        val thumb = ImageView(this).apply { setBackgroundColor(Color.BLACK) }
+                        r.addView(thumb, LinearLayout.LayoutParams(dp(96), dp(72)).apply { setMargins(0, 0, dp(12), 0) })
+                        r.add(item, 1f)
+                        r.setOnClickListener { item.performClick() }
+                        list.add(r)
+                        thumbs += t to thumb
                     }
+                    loadThumbnails(thumbs)
                 }
             }
         }
     }
 
-    private fun importTour(routes: Routes, t: Komoot.TourSummary, id: String, status: TextView) {
-        status.text = "Import de « ${t.name} »…"
-        thread(name = "komoot-import") {
-            val result = runCatching { routes.importGpx(komoot.tourGpx(t.id, t.name), t.name, "Komoot", id) }
-            main.post {
-                if (isDestroyed) return@post
-                result.onSuccess {
-                    startActivity(Intent(this, RouteActivity::class.java).putExtra(RouteActivity.EXTRA_ID, it.id))
-                    finish()
-                }
-                result.onFailure { status.text = "Import impossible : ${it.message}" }
+    /** Vignettes une par une : le tracé de chaque tour est demandé à Komoot une fois, puis gardé en cache. */
+    private fun loadThumbnails(thumbs: List<Pair<Komoot.TourSummary, ImageView>>) {
+        val w = dp(96); val h = dp(72)
+        thread(name = "komoot-vignettes") {
+            for ((t, v) in thumbs) {
+                if (isDestroyed) break
+                val key = "komoot-${t.id}-${t.changedAt.filter { it.isLetterOrDigit() }}"
+                val bmp = runCatching {
+                    RideTrack.cachedThumbnail(this, key, w, h) {
+                        GpxReader.parse(komoot.gpxFor(t)).let { RideTrack.fromPoints(it.lat, it.lon, it.ele) }
+                    }
+                }.getOrNull() ?: continue
+                main.post { if (!isDestroyed) v.setImageBitmap(bmp) }
             }
         }
     }

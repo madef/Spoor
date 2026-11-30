@@ -179,6 +179,12 @@ class RideTrack(
         val DIM = Color.rgb(0x5A, 0x50, 0x48)
         val SCALE = intArrayOf(Color.rgb(0xFF, 0xD0, 0x4A), Color.rgb(0xFF, 0x8A, 0x1F), Color.rgb(0xE8, 0x23, 0x1A), Color.rgb(0xFF, 0x1A, 0x6A))
 
+        /** Trace sans temps ni capteurs, pour un itinéraire (carte et profil). */
+        fun fromPoints(lat: DoubleArray, lon: DoubleArray, ele: DoubleArray?): RideTrack {
+            val n = lat.size
+            return RideTrack(lat, lon, ele ?: DoubleArray(n) { Double.NaN }, LongArray(n), IntArray(n) { -1 }, IntArray(n))
+        }
+
         fun load(f: File): RideTrack? = runCatching {
             val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
             val la = ArrayList<Double>(); val lo = ArrayList<Double>(); val el = ArrayList<Double>()
@@ -226,17 +232,20 @@ class RideTrack(
          * Vignette de la trace (pente en couleur, fond noir), gardée en cache : la lire demande
          * de parcourir tout le GPX. Hors du fil principal.
          */
-        fun thumbnail(context: Context, name: String, wPx: Int, hPx: Int): Bitmap? {
+        fun thumbnail(context: Context, name: String, wPx: Int, hPx: Int): Bitmap? =
+            cachedThumbnail(context, name, wPx, hPx) { Rides.file(context, name)?.let { load(it) } }
+
+        /** Vignette gardée en cache sous [key] ; [loader] ne sert que si elle n'est pas encore dessinée. */
+        fun cachedThumbnail(context: Context, key: String, wPx: Int, hPx: Int, loader: () -> RideTrack?): Bitmap? {
             Dem.init(context)
             OfflineMaps.Tiles.init(context)
             val hasMap = OfflineMaps.Tiles.awaitReady()
             val dir = File(context.cacheDir, "vignettes").apply { mkdirs() }
             // Le nom dépend des cartes installées : une nouvelle carte redessine les vignettes.
-            val f = File(dir, "$name-${OfflineMaps.Tiles.signature ?: "sans-carte"}.png")
+            val f = File(dir, "$key-${OfflineMaps.Tiles.signature ?: "sans-carte"}.png")
             if (f.isFile) android.graphics.BitmapFactory.decodeFile(f.path)?.let { return it }
-            dir.listFiles()?.filter { it.name.startsWith("$name-") || it.name == "$name.png" }?.forEach { it.delete() }
-            val gpx = Rides.file(context, name) ?: return null
-            val t = load(gpx) ?: return null
+            dir.listFiles()?.filter { it.name.startsWith("$key-") || it.name == "$key.png" }?.forEach { it.delete() }
+            val t = loader() ?: return null
             val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             c.drawColor(Color.BLACK)

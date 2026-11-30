@@ -23,6 +23,13 @@ object TrackCache {
     fun get(context: Context, n: String): RideTrack? {
         if (n == name) return track
         Dem.init(context)
+        // Clés « route:<id> » (itinéraire enregistré) et « komoot:<id> » (tour Komoot vu avant import).
+        if (n.startsWith("route:") || n.startsWith("komoot:")) {
+            val t = if (n.startsWith("route:")) Routes(context).load(n.removePrefix("route:"))?.let { RideTrack.fromPoints(it.lat, it.lon, it.ele) }
+            else Komoot(context).cachedGpx(n.removePrefix("komoot:"))?.let { g -> GpxReader.parse(g).let { RideTrack.fromPoints(it.lat, it.lon, it.ele) } }
+            name = n; track = t
+            return t
+        }
         val t = Rides.file(context, n)?.let { RideTrack.load(it) }
         if (t != null) {
             // Vélo de la sortie (par son nom), sinon le vélo actuel, pour la puissance estimée.
@@ -35,6 +42,10 @@ object TrackCache {
         name = n; track = t
         return t
     }
+
+    /** Trace déjà lue ailleurs (aperçu Komoot), pour ouvrir le plein écran sans relire. */
+    @Synchronized
+    fun put(n: String, t: RideTrack) { name = n; track = t }
 }
 
 /** Choix de la couleur de la trace : seulement les données présentes dans la sortie. */

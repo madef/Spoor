@@ -21,6 +21,7 @@ import javax.crypto.spec.GCMParameterSpec
  * Le mot de passe n'est jamais gardé ; le jeton est chiffré par une clé du Keystore Android.
  */
 class Komoot(context: Context) {
+    private val cacheDir = java.io.File(context.applicationContext.cacheDir, "komoot").apply { mkdirs() }
     private val prefs = context.applicationContext.getSharedPreferences("komoot", Context.MODE_PRIVATE)
 
     var userId: String
@@ -60,7 +61,7 @@ class Komoot(context: Context) {
         displayName = json.optJSONObject("user")?.let { it.optString("displayname").ifEmpty { it.optString("display_name") } } ?: ""
     }
 
-    class TourSummary(val id: String, val name: String, val distanceM: Double, val gainM: Double, val sport: String, val date: String)
+    class TourSummary(val id: String, val name: String, val distanceM: Double, val gainM: Double, val sport: String, val date: String, val changedAt: String)
 
     /** Tours prévus du compte, du plus récent au plus ancien. */
     fun plannedTours(): List<TourSummary> {
@@ -74,29 +75,83 @@ class Komoot(context: Context) {
                 val t = tours.getJSONObject(i)
                 if (t.optString("type", "tour_planned") != "tour_planned") continue
                 out += TourSummary(t.get("id").toString(), t.optString("name", "Tour Komoot"), t.optDouble("distance", 0.0),
-                    t.optDouble("elevation_up", 0.0), t.optString("sport"), t.optString("date").take(10))
+                    t.optDouble("elevation_up", 0.0), t.optString("sport"), t.optString("date").take(10), t.optString("changed_at"))
             }
             url = json.optJSONObject("_links")?.optJSONObject("next")?.optString("href")?.takeIf { it.startsWith("https://") }
         }
         return out
     }
 
-    /** Tracé d'un tour, converti en GPX pour passer par l'import commun des itinéraires. */
-    fun tourGpx(id: String, name: String): String {
-        val json = getJson("https://api.komoot.de/v007/tours/$id?_embedded=coordinates&format=coordinate_array")
+    class TourDetail(
+        val id: String, val name: String, val sport: String, val date: String, val difficulty: String,
+        val distanceM: Double, val durationS: Long, val upM: Double, val downM: Double,
+        /** Revêtements (libellé, part de 0 à 1), du plus présent au moins présent. */
+        val surfaces: List<Pair<String, Double>>,
+        val gpx: String,
+    )
+
+    /** Détail d'un tour avec son tracé (converti en GPX, gardé en cache pour les vignettes et le plein écran). */
+    fun tour(id: String): TourDetail {
+        val json = getJson("https://api.komoot.de/v007/tours/$id?_embedded=coordinates,surfaces&format=coordinate_array")
         val items = json.optJSONObject("_embedded")?.optJSONObject("coordinates")?.optJSONArray("items")
             ?: getJson("https://api.komoot.de/v007/tours/$id/coordinates").optJSONArray("items")
             ?: throw KomootError(0, "Komoot n'a pas renvoyé le tracé de ce tour.")
+        if (items.length() < 2) throw KomootError(0, "Tracé vide.")
+        val name = json.optString("name", "Tour Komoot")
+        val n = items.length()
+        val lat = DoubleArray(n); val lon = DoubleArray(n); val cum = DoubleArray(n)
         val sb = StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"Spoor\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n<trk><name>")
-            .append(xml(json.optString("name", name))).append("</name><trkseg>\n")
-        for (i in 0 until items.length()) {
+            .append(xml(name)).append("</name><trkseg>\n")
+        for (i in 0 until n) {
             val p = items.getJSONObject(i)
-            sb.append("<trkpt lat=\"").append(p.getDouble("lat")).append("\" lon=\"").append(p.getDouble("lng")).append("\">")
+            lat[i] = p.getDouble("lat"); lon[i] = p.getDouble("lng")
+            if (i > 0) cum[i] = cum[i - 1] + Geo.distance(lat[i - 1], lon[i - 1], lat[i], lon[i])
+            sb.append("<trkpt lat=\"").append(lat[i]).append("\" lon=\"").append(lon[i]).append("\">")
             if (p.has("alt")) sb.append("<ele>").append(p.getDouble("alt")).append("</ele>")
             sb.append("</trkpt>\n")
         }
-        if (items.length() < 2) throw KomootError(0, "Tracé vide.")
-        return sb.append("</trkseg></trk>\n</gpx>\n").toString()
+        val gpx = sb.append("</trkseg></trk>\n</gpx>\n").toString()
+        runCatching {
+            java.io.File(cacheDir, "$id.gpx").writeText(gpx)
+            java.io.File(cacheDir, "$id.stamp").writeText(json.optString("changed_at"))
+        }
+        return TourDetail(id, name, json.optString("sport"), json.optString("date").take(10),
+            json.optJSONObject("difficulty")?.optString("grade") ?: "",
+            json.optDouble("distance", cum[n - 1]), json.optLong("duration", 0), json.optDouble("elevation_up", 0.0),
+            json.optDouble("elevation_down", 0.0), surfaces(json, cum), gpx)
+    }
+
+    /** Tracé déjà lu (null s'il n'est pas en cache ou si le tour a changé depuis, quand [changedAt] est donné). */
+    fun cachedGpx(id: String, changedAt: String? = null): String? {
+        val f = java.io.File(cacheDir, "$id.gpx")
+        if (!f.isFile) return null
+        if (changedAt != null && runCatching { java.io.File(cacheDir, "$id.stamp").readText() }.getOrNull() != changedAt) return null
+        return runCatching { f.readText() }.getOrNull()
+    }
+
+    /** Tracé du tour, depuis le cache s'il est à jour, sinon depuis Komoot. */
+    fun gpxFor(t: TourSummary): String = cachedGpx(t.id, t.changedAt) ?: tour(t.id).gpx
+
+    /** Revêtements : parts globales si Komoot les donne, sinon calculées sur les tronçons (from/to = indices de points). */
+    private fun surfaces(json: JSONObject, cum: DoubleArray): List<Pair<String, Double>> {
+        val arr = json.optJSONObject("summary")?.optJSONArray("surfaces") ?: json.optJSONArray("surfaces")
+            ?: json.optJSONObject("_embedded")?.optJSONObject("surfaces")?.optJSONArray("items") ?: return emptyList()
+        val total = cum.last().coerceAtLeast(1.0)
+        val parts = LinkedHashMap<String, Double>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val label = surfaceLabel(o.optString("type"))
+            val amount = when {
+                o.has("amount") -> o.optDouble("amount", 0.0).let { if (it > 1.0) it / 100 else it }
+                o.has("from") && o.has("to") -> {
+                    val a = o.optInt("from").coerceIn(0, cum.size - 1); val b = o.optInt("to").coerceIn(0, cum.size - 1)
+                    (cum[b] - cum[a]) / total
+                }
+                else -> 0.0
+            }
+            parts[label] = (parts[label] ?: 0.0) + amount
+        }
+        return parts.entries.filter { it.value >= 0.005 }.sortedByDescending { it.value }.map { it.key to it.value }
     }
 
     class KomootError(val code: Int, message: String) : Exception(message)
@@ -160,6 +215,26 @@ class Komoot(context: Context) {
 
     companion object {
         private const val KEY_ALIAS = "spoor-komoot"
+
+        fun gradeLabel(g: String) = when (g) { "easy" -> "facile"; "moderate" -> "moyen"; "difficult" -> "difficile"; else -> g }
+
+        fun surfaceLabel(type: String) = when (type.substringAfter('#')) {
+            "asphalt" -> "Asphalte"
+            "paved" -> "Revêtu"
+            "concrete" -> "Béton"
+            "cobbles", "cobblestone", "cobbles_compact", "sett", "paving_stones" -> "Pavés"
+            "compacted" -> "Chemin compacté"
+            "gravel" -> "Gravier"
+            "fine_gravel" -> "Gravier fin"
+            "unpaved", "alternative" -> "Non revêtu"
+            "ground", "dirt", "earth", "natural" -> "Terre"
+            "grass" -> "Herbe"
+            "sand" -> "Sable"
+            "stone", "rocky", "rock" -> "Rocailleux"
+            "wood" -> "Bois"
+            "", "unknown" -> "Inconnu"
+            else -> type.substringAfter('#').replace('_', ' ').replaceFirstChar { it.uppercase() }
+        }
 
         fun sportLabel(s: String) = when (s) {
             "touringbicycle" -> "vélo"

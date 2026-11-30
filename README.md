@@ -105,7 +105,7 @@ Turn-by-turn navigation is being developed on the `claude/project-thread-3lajkq`
 
 What it is trying out:
 
-- Import routes from a GPX file, from your Strava routes, or from your Komoot planned tours. Komoot has no public API: Spoor uses the internal API of the Komoot apps (same method as KomootGPX), which Komoot may change or block at any time. The password is used once and not stored; the returned token is encrypted with the Android Keystore.
+- Import routes from a GPX file, from your Strava routes, or from your Komoot planned tours (list with thumbnails, tour detail with offline map, elevation profile and surfaces before importing). Komoot has no public API: Spoor uses the internal API of the Komoot apps (same method as KomootGPX), which Komoot may change or block at any time. The password is used once and not stored; the returned token is encrypted with the Android Keystore.
 - Turns inferred from the shape of the route (direction change over 35°, no street names), an alert 150 m before each turn, an off-route alert, reverse direction.
 - Offline maps downloaded per region or country (Mapsforge, OpenStreetMap data from download.mapsforge.org), in color on black: forests, meadows, water, drinking water and springs, tracks and paths drawn differently.
 - Slopes: the followed route changes color with the grade (orange under 4 %, then redder at 8 % and 12 %). Without a route, the roads around you show their slopes too, using elevation data (SRTM, about 3 MB per 1° tile) downloaded from **Cartes hors ligne**.

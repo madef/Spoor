@@ -3,10 +3,7 @@ package io.github.madef.spoor
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -131,7 +128,9 @@ class RouteActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var mapStatus: TextView
-    private lateinit var preview: RoutePreview
+    private lateinit var map: TrackMapView
+    private lateinit var profile: TrackProfileView
+    private lateinit var legendBox: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -140,9 +139,21 @@ class RouteActivity : Activity() {
         val entry = routes.list().firstOrNull { it.id == id } ?: return finish()
         title = entry.name
         val root = column()
-        root.add(text(entry.name, 20f, true))
-        preview = RoutePreview(this)
-        root.addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)))
+        // Carte hors ligne et profil d'altitude, comme dans Mes sorties ; appui = plein écran.
+        map = TrackMapView(this, interactive = false).apply {
+            setOnClickListener {
+                startActivity(Intent(this@RouteActivity, RideMapActivity::class.java)
+                    .putExtra(RideMapActivity.EXTRA_NAME, "route:$id").putExtra(RideMapActivity.EXTRA_MODE, TrackMode.SLOPE.name))
+            }
+        }
+        root.addView(map, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260)))
+        root.add(text("Appui sur la carte : plein écran", 12f).apply { alpha = 0.6f })
+        legendBox = root.add(column().apply { setPadding(0, dp(6), 0, 0) }) as LinearLayout
+        profile = TrackProfileView(this)
+        val pointInfo = text("", 13f).apply { alpha = 0.7f }
+        profile.onSelect = { i -> map.selected = i; pointInfo.text = profile.track?.takeIf { i >= 0 }?.describe(i) ?: "" }
+        root.addView(profile, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(90)).apply { topMargin = dp(10) })
+        root.add(pointInfo)
         root.add(text(routeSummary(entry), 15f))
         mapStatus = root.add(text("", 14f)) as TextView
 
@@ -174,11 +185,18 @@ class RouteActivity : Activity() {
 
         thread(name = "lecture-itineraire") {
             val route = routes.load(id)
+            val track = route?.let {
+                Dem.init(this)
+                RideTrack.fromPoints(it.lat, it.lon, it.ele).also { t -> TrackCache.put("route:$id", t) }
+            }
+            val coloring = track?.coloring(TrackMode.SLOPE)
             main.post {
                 if (isDestroyed) return@post
                 turnsBox.removeAllViews()
-                if (route == null) { turnsBox.add(text("Fichier introuvable ou illisible.", 14f)); return@post }
-                preview.route = route
+                if (route == null || track == null || coloring == null) { turnsBox.add(text("Fichier introuvable ou illisible.", 14f)); return@post }
+                map.track = track; map.coloring = coloring
+                profile.track = track; profile.coloring = coloring
+                legendBox.addView(trackLegend(coloring, dark = false))
                 checkCoverage(route)
                 turnsBox.add(text("Déduits de la forme du tracé (changement de direction de plus de 35°). Pas de noms de rue.", 13f).apply { alpha = 0.6f })
                 turnsBox.add(turnRow("0,0 km", "Départ"))
@@ -212,44 +230,6 @@ class RouteActivity : Activity() {
 
     companion object {
         const val EXTRA_ID = "id"
-    }
-}
-
-/** Aperçu d'un tracé : la forme en orange sur fond noir, départ en point plein, virages en petits points. */
-class RoutePreview(context: android.content.Context) : View(context) {
-    var route: Route? = null
-        set(v) { field = v; invalidate() }
-    private val amber = Color.rgb(0xFF, 0x8A, 0x1F)
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = amber; style = Paint.Style.STROKE; strokeWidth = 3 * resources.displayMetrics.density
-        strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
-    }
-    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = amber }
-    private val turnDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x9A, 0x52, 0x0F) }
-
-    init { setBackgroundColor(Color.BLACK) }
-
-    override fun onDraw(c: Canvas) {
-        val r = route ?: return
-        if (r.size < 2) return
-        val lat0 = r.lat.average(); val lon0 = r.lon.average()
-        val xs = DoubleArray(r.size); val ys = DoubleArray(r.size)
-        for (i in 0 until r.size) { val (x, y) = Geo.toXY(lat0, lon0, r.lat[i], r.lon[i]); xs[i] = x; ys[i] = y }
-        val pad = 16 * resources.displayMetrics.density
-        val w = (xs.max() - xs.min()).coerceAtLeast(1.0); val h = (ys.max() - ys.min()).coerceAtLeast(1.0)
-        val scale = minOf((width - 2 * pad) / w, (height - 2 * pad) / h)
-        val ox = (width - w * scale) / 2 - xs.min() * scale
-        val oy = (height + h * scale) / 2 + ys.min() * scale
-        fun px(i: Int) = (ox + xs[i] * scale).toFloat()
-        fun py(i: Int) = (oy - ys[i] * scale).toFloat()
-        val path = Path().apply { moveTo(px(0), py(0)); for (i in 1 until r.size) lineTo(px(i), py(i)) }
-        c.drawPath(path, line)
-        val d = resources.displayMetrics.density
-        r.turns.forEach { t ->
-            val (x, y) = Geo.toXY(lat0, lon0, t.lat, t.lon)
-            c.drawCircle((ox + x * scale).toFloat(), (oy - y * scale).toFloat(), 2.5f * d, turnDot)
-        }
-        c.drawCircle(px(0), py(0), 5 * d, dot)
     }
 }
 
