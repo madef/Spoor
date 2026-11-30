@@ -299,7 +299,7 @@ class TrackMapView(context: Context, private val interactive: Boolean) : android
         }
         if (!OfflineMaps.Tiles.available) {
             label.color = Color.argb(0xA0, 0xFF, 0xFF, 0xFF)
-            c.drawText("Pas de carte hors ligne pour cette région", 10 * d, height - 10 * d, label)
+            c.drawText("Pas de carte hors ligne pour cette région", 10 * d, 18 * d, label)
         }
         drawScale(c)
     }
