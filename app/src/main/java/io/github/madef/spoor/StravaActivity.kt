@@ -72,6 +72,13 @@ class StravaActivity : Activity() {
             isChecked = strava.autoUpload
             setOnCheckedChangeListener { _, c -> strava.autoUpload = c }
         })
+        connected.add(text("Pour éviter les sorties lancées par erreur, l'envoi automatique ne se fait que si la sortie dépasse ces deux seuils. Les autres restent dans Mes sorties, d'où tu peux les envoyer à la main.", 14f).apply { alpha = 0.7f })
+        connected.add(choice("Distance minimale",
+            listOf("Aucune" to 0, "500 m" to 500, "1 km" to 1000, "2 km" to 2000, "5 km" to 5000, "10 km" to 10000),
+            strava.minDistanceM) { strava.minDistanceM = it })
+        connected.add(choice("Temps en mouvement minimal",
+            listOf("Aucun" to 0, "2 min" to 2, "5 min" to 5, "10 min" to 10, "15 min" to 15, "30 min" to 30),
+            strava.minMovingMin) { strava.minMovingMin = it })
         connected.add(button("Se déconnecter") {
             strava.disconnect()
             render()
@@ -130,5 +137,20 @@ class StravaActivity : Activity() {
                 status.text = status.text.toString() + "\n" + (result.getOrNull() ?: "Échec : ${result.exceptionOrNull()?.message}")
             }
         }
+    }
+
+    /** Ligne « libellé + liste déroulante » pour un réglage à valeurs fixes. */
+    private fun choice(label: String, options: List<Pair<String, Int>>, current: Int, onPick: (Int) -> Unit): LinearLayout {
+        val r = row()
+        r.add(text(label, 16f), 1f)
+        r.add(android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(this@StravaActivity, android.R.layout.simple_spinner_dropdown_item, options.map { it.first })
+            setSelection(options.indexOfFirst { it.second == current }.coerceAtLeast(0))
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) = onPick(options[pos].second)
+                override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+            }
+        })
+        return r
     }
 }

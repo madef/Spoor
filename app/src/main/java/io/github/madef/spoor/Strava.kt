@@ -26,6 +26,22 @@ class Strava(context: Context) {
         get() = prefs.getBoolean("autoUpload", true)
         set(v) = prefs.edit().putBoolean("autoUpload", v).apply()
 
+    /** Envoi automatique seulement au-delà de cette distance (m) et de ce temps en mouvement (min). */
+    var minDistanceM: Int
+        get() = prefs.getInt("minDistanceM", 1000)
+        set(v) = prefs.edit().putInt("minDistanceM", v).apply()
+
+    var minMovingMin: Int
+        get() = prefs.getInt("minMovingMin", 10)
+        set(v) = prefs.edit().putInt("minMovingMin", v).apply()
+
+    /** Raison de ne pas envoyer automatiquement cette sortie, ou null si elle passe les seuils. */
+    fun skipReason(s: RideSummary): String? = when {
+        s.distanceM < minDistanceM -> "moins de ${Fmt.km(minDistanceM.toDouble())} (${Fmt.km(s.distanceM)})"
+        s.movingS < minMovingMin * 60L -> "moins de $minMovingMin min en mouvement (${s.movingS / 60} min)"
+        else -> null
+    }
+
     private var accessToken: String
         get() = prefs.getString("access", "")!!
         set(v) = prefs.edit().putString("access", v).apply()

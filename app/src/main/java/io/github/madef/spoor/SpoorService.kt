@@ -146,8 +146,13 @@ class SpoorService : Service(), SensorEventListener {
         val bike = Bikes.active(settings)?.name
         val name = "Sortie Spoor" + if (bike != null) " · $bike" else ""
         Thread {
-            val result = runCatching { strava.uploadGpx(copy, name) }
-            val msg = result.fold({ "Sortie envoyée à Strava (traitement en cours chez Strava)" }, { "Envoi Strava impossible : ${it.message}" })
+            val skip = runCatching { strava.skipReason(Rides.parse(copy, bike)) }.getOrNull()
+            val msg = if (skip != null) {
+                "Pas d'envoi automatique à Strava : $skip. Tu peux l'envoyer depuis Mes sorties."
+            } else {
+                val result = runCatching { strava.uploadGpx(copy, name) }
+                result.fold({ "Sortie envoyée à Strava (traitement en cours chez Strava)" }, { "Envoi Strava impossible : ${it.message}" })
+            }
             Hub.lastRide = (Hub.lastRide ?: "") + "\n" + msg
             Hub.log(msg)
         }.start()
