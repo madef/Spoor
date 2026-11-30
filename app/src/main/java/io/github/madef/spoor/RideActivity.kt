@@ -238,21 +238,8 @@ class RideActivity : Activity() {
             visibility = View.GONE
         }
         fun add(label: String, color: Int, action: () -> Unit) {
-            val b = Button(this).apply {
-                text = label
-                isAllCaps = false
-                textSize = 16f
-                setTextColor(color)
-                background = GradientDrawable().apply {
-                    setColor(Color.BLACK)
-                    setStroke(dp(2), color)
-                    cornerRadius = dp(10).toFloat()
-                }
-                setOnClickListener { action() }
-            }
-            bar.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                setMargins(dp(4), 0, dp(4), 0)
-            })
+            val b = button(label) { action() }.apply { setTextColor(color); setPadding(dp(4), 0, dp(4), 0) }
+            bar.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         }
         add("Verrouiller", amber) { setLocked(true) }
         add("Carte", amber) { setMap(!view.mapShown) }

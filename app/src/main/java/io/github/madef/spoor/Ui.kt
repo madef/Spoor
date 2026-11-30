@@ -31,9 +31,49 @@ fun Context.title(value: String): TextView = text(value, 20f, true).apply {
     setPadding(0, dp(16), 0, dp(4))
 }
 
-fun Context.button(label: String, onClick: () -> Unit): Button = Button(this).apply {
+/** Orange de l'appli (boutons, titres de section). */
+val SPOOR_ORANGE = android.graphics.Color.rgb(0xFF, 0x8A, 0x1F)
+
+/**
+ * Fond commun à tous les boutons : pilule (plein orange ou contour orange), marge intérieure
+ * pour que deux boutons voisins ne se touchent pas, effet d'appui Android.
+ */
+private fun Context.pill(filled: Boolean): android.graphics.drawable.Drawable {
+    val shape = android.graphics.drawable.GradientDrawable().apply {
+        cornerRadius = dp(28).toFloat()
+        if (filled) setColor(SPOOR_ORANGE) else setStroke(dp(2), SPOOR_ORANGE)
+    }
+    val mask = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(28).toFloat(); setColor(android.graphics.Color.WHITE) }
+    val inset = { d: android.graphics.drawable.Drawable -> android.graphics.drawable.InsetDrawable(d, dp(3), dp(4), dp(3), dp(4)) }
+    return android.graphics.drawable.RippleDrawable(
+        android.content.res.ColorStateList.valueOf(android.graphics.Color.argb(0x50, 0xFF, 0xFF, 0xFF)), inset(shape), inset(mask))
+}
+
+private fun Button.base(label: String) {
     text = label
     isAllCaps = false
+    stateListAnimator = null
+    setPadding(context.dp(18), 0, context.dp(18), 0)
+}
+
+/** Bouton secondaire : contour orange, texte de la couleur du thème. */
+fun Context.button(label: String, onClick: () -> Unit): Button = Button(this).apply {
+    base(label)
+    textSize = 16f
+    background = pill(filled = false)
+    minHeight = dp(56)
+    minimumHeight = dp(56)
+    setOnClickListener { onClick() }
+}
+
+/** Choix parmi plusieurs (onglets) : plein orange si choisi, contour sinon. */
+fun Context.choiceButton(label: String, selected: Boolean, onClick: () -> Unit): Button = Button(this).apply {
+    base(label)
+    textSize = 15f
+    background = pill(filled = selected)
+    if (selected) setTextColor(android.graphics.Color.BLACK)
+    minHeight = dp(52)
+    minimumHeight = dp(52)
     setOnClickListener { onClick() }
 }
 
@@ -84,16 +124,13 @@ fun Context.listItem(title: String, summary: String? = null, onClick: () -> Unit
         }
     }
 
-/** Bouton principal plein, orange. */
+/** Bouton principal : plein orange, plus grand. Un seul par écran. */
 fun Context.primaryButton(label: String, onClick: () -> Unit): Button = Button(this).apply {
-    text = label
-    isAllCaps = false
+    base(label)
     textSize = 20f
     setTextColor(android.graphics.Color.BLACK)
-    background = android.graphics.drawable.GradientDrawable().apply {
-        setColor(android.graphics.Color.rgb(0xFF, 0x8A, 0x1F))
-        cornerRadius = dp(28).toFloat()
-    }
-    minHeight = dp(64)
+    background = pill(filled = true)
+    minHeight = dp(72)
+    minimumHeight = dp(72)
     setOnClickListener { onClick() }
 }

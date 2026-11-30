@@ -56,12 +56,7 @@ class RidesActivity : Activity() {
     private fun renderTabs() {
         tabs.removeAllViews()
         for (p in Period.entries) {
-            tabs.add(Button(this).apply {
-                text = p.label
-                isAllCaps = false
-                alpha = if (p == period) 1f else 0.5f
-                setOnClickListener { period = p; renderTabs(); render() }
-            }, 1f)
+            tabs.add(choiceButton(p.label, p == period) { period = p; renderTabs(); render() }, 1f)
         }
     }
 

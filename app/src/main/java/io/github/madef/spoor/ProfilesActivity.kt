@@ -135,8 +135,8 @@ class ProfileActivity : Activity() {
                     save(profile.copy(fields = profile.fields.toMutableList().also { it[index] = fs.copy(visibility = Visibility.entries[v]) }))
                 }, 1f)
             }
-            r.add(Button(this).apply { text = "▲"; isEnabled = index > 0; setOnClickListener { move(index, -1) } })
-            r.add(Button(this).apply { text = "▼"; isEnabled = index < fields.size - 1; setOnClickListener { move(index, 1) } })
+            r.add(button("▲") { move(index, -1) }.apply { isEnabled = index > 0; alpha = if (isEnabled) 1f else 0.3f })
+            r.add(button("▼") { move(index, 1) }.apply { isEnabled = index < fields.size - 1; alpha = if (isEnabled) 1f else 0.3f })
             list.add(r)
             list.add(text("Source : ${fs.field.source}", 13f).apply { alpha = 0.6f })
         }
