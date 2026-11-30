@@ -71,6 +71,8 @@ Le capteur de proximité (en haut de l'écran) est lu par un service au premier 
 
 Le vent et la température viennent d'[Open-Meteo](https://open-meteo.com/) (gratuit, sans clé), rafraîchis toutes les 10 minutes à partir de la position arrondie à environ 1 km. Il faut du réseau, et ils ne sont demandés que si le champ vent ou température est affiché. Le capteur de température du téléphone est utilisé à la place s'il en a un (rare).
 
+**Météo du parcours** (bouton dans l'aperçu d'un itinéraire, Komoot, Strava ou importé) : à partir d'une heure de départ et d'une vitesse moyenne (durée Komoot si connue, sinon réglable, plus lente en montée), Spoor estime l'heure de passage à chaque point et lit la prévision horaire Open-Meteo à cet endroit (une requête, points tous les ~5 km, 7 jours). Carte du vent (tracé rouge de face, beige de côté, vert dans le dos, pluie surlignée en violet), note sur 10 de chaque heure de départ de la journée avec la meilleure en vert, trois points à retenir, et profil météo (altitude, vent relatif, pluie, température et ressenti à vélo). Pas encore testé sur téléphone.
+
 ### Strava
 
 Facultatif. Spoor peut importer vos vélos et votre poids, et envoyer chaque sortie automatiquement. Chaque utilisateur crée sa propre application API Strava ; l'identifiant et le secret restent sur le téléphone et ne sont jamais dans ce dépôt.
@@ -136,6 +138,7 @@ L'appli principale n'a aucune dépendance tierce : l'interface est construite en
 | `Rides.kt`, `RidesActivity.kt`, `RideDetailActivity.kt` | Écran des sorties : lecture des GPX, totaux, détail, partage |
 | `PowerEstimator.kt`, `Bikes.kt` | Puissance estimée, vélos |
 | `Wind.kt` | Vent et température Open-Meteo |
+| `RouteWeather.kt`, `WeatherActivity.kt` | Météo prévue le long d'un itinéraire |
 | `Strava.kt` | OAuth Strava, vélos, envoi |
 | `Komoot.kt`, `KomootActivity.kt` | Komoot (API non officielle) : connexion, tours prévus, import |
 | `BatteryLogger.kt` | Relevé batterie |

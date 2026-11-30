@@ -294,6 +294,16 @@ class TrackMapView(context: Context, private val interactive: Boolean) : android
     var selected = -1
         set(v) { field = v; invalidate() }
     var onSelect: (Int) -> Unit = {}
+    /** Points à surligner sous la trace (pluie de la météo du parcours), et leur couleur. */
+    var highlight: BooleanArray? = null
+        set(v) { field = v; invalidate() }
+    var highlightColor = Color.argb(0x60, 0xB3, 0x8C, 0xFF)
+    /** Étiquettes posées sur la trace : (indice du point, texte). */
+    var labels: List<Pair<Int, String>> = emptyList()
+        set(v) { field = v; invalidate() }
+    /** Direction d'où vient le vent (degrés) et texte affiché à côté de la flèche ; NaN = rien. */
+    var windFromDeg = Double.NaN
+    var windText = ""
 
     private var cx = 0.0 // centre de la vue, en mètres par rapport au centre de la trace
     private var cy = 0.0
@@ -333,6 +343,14 @@ class TrackMapView(context: Context, private val interactive: Boolean) : android
         val cols = coloring?.colors
         // Liseré noir puis trace colorée, en sautant les points trop proches à l'écran.
         val step = max(1, (t.size / 4000))
+        highlight?.let { h ->
+            line.color = highlightColor; line.strokeWidth = 18 * d
+            var j = step; var p = 0
+            while (j < t.size) {
+                if (h.getOrElse(j) { false }) c.drawLine(sx(p, t), sy(p, t), sx(j, t), sy(j, t), line)
+                p = j; j += step
+            }
+        }
         val path = Path()
         path.moveTo(sx(0, t), sy(0, t))
         var i = step
@@ -359,11 +377,54 @@ class TrackMapView(context: Context, private val interactive: Boolean) : android
             line.color = Color.WHITE; line.strokeWidth = 3 * d
             c.drawCircle(sx(selected, t), sy(selected, t), 9 * d, line)
         }
+        drawLabels(c, t)
+        drawWind(c)
         if (!OfflineMaps.Tiles.available) {
             label.color = Color.argb(0xA0, 0xFF, 0xFF, 0xFF)
             c.drawText("Pas de carte hors ligne pour cette région", 10 * d, 18 * d, label)
         }
         drawScale(c)
+    }
+
+    private val pill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val pillText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12 * d; color = Color.rgb(0xFF, 0x8A, 0x1F) }
+
+    private fun drawLabels(c: Canvas, t: RideTrack) {
+        for ((i, s) in labels) {
+            if (i !in 0 until t.size) continue
+            val w = pillText.measureText(s) + 12 * d; val h = 18 * d
+            var x = sx(i, t) + 8 * d; var y = sy(i, t) - h - 4 * d
+            if (x + w > width) x = sx(i, t) - 8 * d - w
+            if (y < 0) y = sy(i, t) + 6 * d
+            x = x.coerceIn(2 * d, max(2 * d, width - w - 2 * d))
+            pill.style = Paint.Style.FILL; pill.color = Color.BLACK
+            c.drawRoundRect(x, y, x + w, y + h, h / 2, h / 2, pill)
+            pill.style = Paint.Style.STROKE; pill.strokeWidth = 1 * d; pill.color = Color.rgb(0x9A, 0x52, 0x0F)
+            c.drawRoundRect(x, y, x + w, y + h, h / 2, h / 2, pill)
+            c.drawText(s, x + 6 * d, y + h - 5 * d, pillText)
+        }
+    }
+
+    /** Flèche du vent en bas à gauche : elle pointe là où va le vent. */
+    private fun drawWind(c: Canvas) {
+        if (windFromDeg.isNaN()) return
+        val r = 16 * d; val x = 12 * d + r; val y = height - 12 * d - r
+        pill.style = Paint.Style.FILL; pill.color = Color.BLACK
+        c.drawCircle(x, y, r, pill)
+        pill.style = Paint.Style.STROKE; pill.strokeWidth = 1 * d; pill.color = Color.rgb(0x9A, 0x52, 0x0F)
+        c.drawCircle(x, y, r, pill)
+        c.save()
+        c.rotate((windFromDeg + 180).toFloat(), x, y)
+        line.color = Color.rgb(0xFF, 0x8A, 0x1F); line.strokeWidth = 2.5f * d
+        c.drawLine(x, y + r * 0.6f, x, y - r * 0.6f, line)
+        c.drawLine(x - r * 0.35f, y - r * 0.25f, x, y - r * 0.6f, line)
+        c.drawLine(x + r * 0.35f, y - r * 0.25f, x, y - r * 0.6f, line)
+        c.restore()
+        if (windText.isNotEmpty()) {
+            pillText.color = Color.WHITE
+            c.drawText(windText, x + r + 6 * d, y + 4 * d, pillText)
+            pillText.color = Color.rgb(0xFF, 0x8A, 0x1F)
+        }
     }
 
     private fun drawScale(c: Canvas) {

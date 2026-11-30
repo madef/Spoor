@@ -71,6 +71,8 @@ The proximity sensor (top of the screen) is read by a foreground service, also w
 
 Wind and temperature come from [Open-Meteo](https://open-meteo.com/) (free, no key), refreshed every 10 minutes from your position rounded to about 1 km. They need a network connection and are only fetched when the wind or temperature field is shown. The phone's temperature sensor is used instead when it has one (rare).
 
+**Route weather** (button in a route preview, from Komoot, Strava or imported): from a departure time and an average speed (Komoot duration when known, otherwise adjustable, slower uphill), Spoor estimates when you pass each point and reads the Open-Meteo hourly forecast there (one request, points every ~5 km, 7 days). Wind map (route red for headwind, beige for crosswind, green for tailwind, rain highlighted in violet), a score out of 10 for each departure hour of the day with the best one in green, three key points, and a weather profile (elevation, relative wind, rain, temperature and felt temperature on the bike). Not yet tested on a phone.
+
 ### Strava
 
 Optional. Spoor can import your bikes and weight, and upload each ride automatically. Each user creates their own Strava API application; the client ID and secret stay on the phone and are never in this repository.
@@ -136,6 +138,7 @@ The main app has no third-party dependency: the interface is built in code (no X
 | `Rides.kt`, `RidesActivity.kt`, `RideDetailActivity.kt` | Rides screen: GPX reading, totals, details, sharing |
 | `PowerEstimator.kt`, `Bikes.kt` | Estimated power, bikes |
 | `Wind.kt` | Open-Meteo wind and temperature |
+| `RouteWeather.kt`, `WeatherActivity.kt` | Forecast weather along a route |
 | `Strava.kt` | Strava OAuth, bikes, upload |
 | `Komoot.kt`, `KomootActivity.kt` | Komoot (unofficial API): login, planned tours, import |
 | `BatteryLogger.kt` | Battery log |

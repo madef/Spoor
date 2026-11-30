@@ -121,6 +121,13 @@
             android:parentActivityName=".RoutesActivity" />
 
         <activity
+            android:name=".WeatherActivity"
+            android:exported="false"
+            android:label="Météo du parcours"
+            android:theme="@style/Spoor.Dark"
+            android:parentActivityName=".RoutesActivity" />
+
+        <activity
             android:name=".StravaRoutesActivity"
             android:exported="false"
             android:label="Itinéraires Strava"

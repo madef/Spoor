@@ -163,6 +163,10 @@ class RouteActivity : Activity() {
             Toast.makeText(this, "Itinéraire suivi : ${entry.name}", Toast.LENGTH_SHORT).show()
             finish()
         })
+        root.add(button("Météo du parcours") {
+            startActivity(Intent(this, WeatherActivity::class.java)
+                .putExtra(WeatherActivity.EXTRA_KEY, "route:$id").putExtra(WeatherActivity.EXTRA_NAME, entry.name))
+        })
         val actions = row()
         actions.add(button("Simuler") {
             startActivity(Intent(this, RideActivity::class.java).putExtra(RideActivity.EXTRA_SIMULATE, id))

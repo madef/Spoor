@@ -53,6 +53,11 @@ class Settings(context: Context) {
         get() = prefs.getLong("maxPassMs", 800)
         set(v) = prefs.edit().putLong("maxPassMs", v).apply()
 
+    /** Vitesse moyenne prévue (km/h) pour la météo du parcours. */
+    var weatherSpeedKmh: Int
+        get() = prefs.getInt("weatherSpeedKmh", 22)
+        set(v) = prefs.edit().putInt("weatherSpeedKmh", v).apply()
+
     /** Rallumer l'écran sur un geste quand il est éteint. */
     var wakeOnGesture: Boolean
         get() = prefs.getBoolean("wakeOnGesture", true)

@@ -137,6 +137,11 @@ class TourPreviewActivity : Activity() {
         val known = routes.list().any { it.id == routeId }
         root.addView(primaryButton(if (known) "Mettre à jour et suivre" else "Importer et suivre") { import(routes, d, routeId, follow = true) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
+        root.add(button("Météo du parcours") {
+            startActivity(Intent(this, WeatherActivity::class.java)
+                .putExtra(WeatherActivity.EXTRA_KEY, key).putExtra(WeatherActivity.EXTRA_NAME, d.name)
+                .putExtra(WeatherActivity.EXTRA_DURATION_S, d.durationS.toLong()))
+        })
         root.add(button(if (known) "Mettre à jour depuis ${if (source == SOURCE_STRAVA) "Strava" else "Komoot"}" else "Importer seulement") { import(routes, d, routeId, follow = false) })
         val app = if (source == SOURCE_STRAVA) "Strava" else "Komoot"
         root.add(button("Ouvrir dans $app") {
