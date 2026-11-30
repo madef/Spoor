@@ -14,6 +14,8 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
 import java.util.UUID
 
 /** Écran de configuration des capteurs : recherche BLE, ajout, retrait. */
@@ -29,6 +31,10 @@ class SensorsActivity : Activity() {
     private lateinit var showAll: CheckBox
     private val handler = Handler(Looper.getMainLooper())
     private val found = LinkedHashMap<String, Found>()
+    /** Lignes affichées (adresse → texte), pour mettre à jour sans recréer les boutons. */
+    private val shownRows = LinkedHashMap<String, TextView>()
+    private var shownEmptyText: String? = null
+    private var renderPending = false
     private var scanning = false
     private val refresh: () -> Unit = { renderSaved() }
 
@@ -43,7 +49,7 @@ class SensorsActivity : Activity() {
             f.rssi = result.rssi
             f.services.addAll(uuids)
             f.kind = Uuids.kindOf(f.services)
-            handler.post { renderFound() }
+            scheduleRender()
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -118,6 +124,8 @@ class SensorsActivity : Activity() {
         } catch (_: Exception) {
         }
         scanButton.text = "Rechercher les capteurs"
+        renderPending = false
+        renderFound()
     }
 
     private fun renderSaved() {
@@ -138,20 +146,45 @@ class SensorsActivity : Activity() {
         }
     }
 
+    /**
+     * Les annonces BLE arrivent des dizaines de fois par seconde : on regroupe l'affichage
+     * (au plus 2 fois par seconde) pour ne pas redessiner la liste en continu.
+     */
+    private fun scheduleRender() {
+        if (renderPending) return
+        renderPending = true
+        handler.postDelayed({
+            renderPending = false
+            renderFound()
+        }, 500)
+    }
+
+    private fun foundLabel(f: Found) =
+        "${f.name.ifBlank { "(sans nom)" }}\n${f.kind} · ${f.address} · ${f.rssi} dBm"
+
+    /**
+     * Ne recrée les lignes (et leurs boutons « Ajouter ») que si la liste des appareils change.
+     * Sinon on met seulement le texte à jour : un bouton remplacé entre l'appui et le relâchement
+     * du doigt perdait le clic, d'où un « Ajouter » qui ne réagissait plus pendant la recherche.
+     */
     private fun renderFound() {
-        foundList.removeAllViews()
         val saved = settings.sensors.map { it.address }.toSet()
         val visible = found.values
             .filter { it.address !in saved }
             .filter { showAll.isChecked || it.kind != Kinds.UNKNOWN }
-            .sortedByDescending { it.rssi }
-        if (visible.isEmpty()) {
-            foundList.add(text(if (scanning) "Recherche en cours…" else "Rien de trouvé pour l'instant.", 14f))
+        val emptyText = if (visible.isNotEmpty()) null
+            else if (scanning) "Recherche en cours…" else "Rien de trouvé pour l'instant."
+        if (visible.map { it.address }.toSet() == shownRows.keys && emptyText == shownEmptyText) {
+            for (f in visible) shownRows[f.address]?.text = foundLabel(f)
+            return
         }
-        for (f in visible) {
+        foundList.removeAllViews()
+        shownRows.clear()
+        shownEmptyText = emptyText
+        if (emptyText != null) foundList.add(text(emptyText, 14f))
+        for (f in visible.sortedByDescending { it.rssi }) {
             val r = row()
-            val label = f.name.ifBlank { "(sans nom)" }
-            r.add(text("$label\n${f.kind} · ${f.address} · ${f.rssi} dBm", 14f), 1f)
+            shownRows[f.address] = r.add(text(foundLabel(f), 14f), 1f) as TextView
             r.add(button("Ajouter") { addFound(f) })
             foundList.add(r)
         }
@@ -172,6 +205,7 @@ class SensorsActivity : Activity() {
 
     private fun save(s: SavedSensor) {
         settings.addSensor(s)
+        Toast.makeText(this, "« ${s.name} » ajouté, connexion en cours…", Toast.LENGTH_SHORT).show()
         if (Hub.serviceRunning) {
             SpoorService.reload(this)
         } else {
