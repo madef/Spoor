@@ -201,7 +201,7 @@ object OfflineMaps {
                 files.forEach { multi.addMapDataStore(MapFile(it.file), false, false) }
                 val dm = DisplayModel()
                 val tf = RenderThemeFuture(AndroidGraphicFactory.INSTANCE,
-                    StreamRenderTheme("/assets/", ctx.assets.open("spoor-theme.xml")), dm)
+                    StreamRenderTheme("", ctx.assets.open("spoor-theme.xml")), dm)
                 tf.run()
                 store = multi; display = dm; theme = tf
                 renderer = DatabaseRenderer(multi, AndroidGraphicFactory.INSTANCE, InMemoryTileCache(4),

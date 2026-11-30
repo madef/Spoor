@@ -1,45 +1,136 @@
 # Spoor
 
-Compteur GPS vélo pour téléphone Android (Fairphone, Pixel…), en Kotlin natif, avec capteurs Bluetooth LE.
+**Spoor** is an open source, non-profit GPS bike computer for Android phones (Fairphone, Pixel…). It is written in plain Kotlin, uses Bluetooth LE sensors directly and needs no Google services. The ride screen is orange on pure black, designed for OLED screens and long rides (80 km+, 5 h+, cold weather).
 
-> **Version de test.** Pas encore d'enregistrement de sortie ni de navigation.
+*Spoor* is Dutch for "track, trail" (pronounced "spore").
 
-## Ce que fait cette version
+🇫🇷 [Lire en français](README.fr.md)
 
-- **Écran de sortie** noir et orange (pensé pour l'OLED), une seule page : tuiles selon les capteurs enregistrés (puissance 3 s, vitesse, cadence, cardio avec leur moyenne, D+, heure, durée, distance), bandeau radar vertical à droite, zone carte à la demande (vide pour l'instant).
-- **GPS** à 1 Hz par la puce GNSS (LocationManager, sans services Google) : vitesse, distance, temps en mouvement, dénivelé positif.
-- **Mise à jour automatique** : au lancement, Spoor compare son numéro de build à la release « test » de GitHub et propose d'installer la nouvelle version.
-- **Diagnostic** : l'ancien écran de test (journal, valeurs brutes).
+> **Early test version.** Spoor is being built and tested by one rider. It records rides, shows live data and talks to sensors, but most features have not yet been validated outdoors. Expect rough edges and settings that change between builds.
 
-- **Capteurs** : recherche Bluetooth LE, ajout et retrait de capteurs. Profils lus : puissance (0x1818, puissance et cadence, ex. Favero Assioma), cardio (0x180D), vitesse/cadence (0x1816) et radar Garmin Varia (service propriétaire, décodage à vérifier).
-- **Écran de test** : valeurs instantanées et moyennes, état des capteurs, journal.
-- **Gestes du capteur de proximité**, traités par un service au premier plan (actifs aussi écran éteint) :
-  - passage simple : affiche/masque une carte factice, ou sort du mode éco ;
-  - double passage : passe en mode éco (écran noir), ou en sort avec la carte ;
-  - main posée : verrouille/déverrouille le tactile.
-  - Les durées se règlent sur l'écran d'accueil.
-- **Verrouillage du tactile** : l'écran de test ignore toutes les touches (et le retour). Déverrouillage par main posée ou appui long sur volume bas. Les gestes système (accueil, notifications) restent actifs : une appli classique ne peut pas les bloquer.
-- **Réveil de l'écran** : écran éteint, un geste rallume l'écran et affiche Spoor par-dessus le verrouillage.
+## What works today
 
-## Navigation (branche de travail, appli « Spoor Nav »)
+| Feature | Status |
+|---|---|
+| Proximity sensor gestures (single pass, hand held), touch lock | Tested on a phone |
+| Ride screen, GPS, GPX recording, configurable fields | Built, first outdoor test pending |
+| Auto-pause, battery log, wind and temperature, estimated power, barometer | Built, not yet validated |
+| Strava connection (bikes, weight, automatic upload) | Built, not yet validated |
+| Garmin Varia radar | Pairing and display built; data decoding is a guess, to be checked on the real radar |
+| Turn-by-turn navigation and offline maps | In progress on a separate branch (see below) |
 
-Sur la branche `claude/project-thread-3lajkq`, en cours d'essai : import d'itinéraires (fichier GPX, itinéraires Strava), virages déduits de la forme du tracé, bandeau du prochain virage sur l'écran de sortie, carte du tracé à la demande, alerte hors tracé, simulation. Cette branche compile une appli distincte, **Spoor Nav** (`io.github.madef.spoor.nav`), publiée dans la release **nav** : <https://github.com/madef/spoor/releases/tag/nav>. Elle s'installe à côté de Spoor sans la remplacer.
+### Ride screen
 
-## Installer l'APK
+- One single page, orange on black. Each data field is a tile of the same size; you choose which fields appear and in which order (**Champs de l'écran**, screen fields). Each field can be *always shown*, *shown only when its sensor is sending*, or *hidden*.
+- Fields: power (3 s and average), speed (and average), cadence (and average), heart rate (and average), elevation gain, moving time (and total time), distance, clock, wind (direction relative to you, real and felt), outside temperature.
+- Status bar: GPS accuracy or satellites, pause, sensors, radar.
+- Vertical radar strip on the right when a Varia radar is connected (bike at the bottom, 150 m at the top, one dot per vehicle).
+- A map area can be shown on demand. It is an empty placeholder in this version ("map: soon").
+- **Eco mode**: fully black screen, then Android turns the screen off. After a wake-up, Spoor goes back to eco after 10 s (adjustable, 0 = never).
 
-Chaque push sur `main` compile l'APK avec GitHub Actions et le publie dans la release **test** :
+### Controls without touching the screen
+
+The proximity sensor (top of the screen) is read by a foreground service, also when the screen is off:
+
+| Gesture | Ride screen | In eco mode / screen off |
+|---|---|---|
+| Single pass of the hand | Show or hide the map area | Wake up |
+| Double pass | Eco mode | Wake up with the map area |
+| Hand held (≥ 1.2 s) | Ride menu | Ride menu |
+
+- The phone vibrates on each gesture. Durations are adjustable in **Réglages** (settings). On the first test the double pass showed up in the log but its effect was not noticeable; its timing may still change.
+- **Touch lock**: by default the screen ignores touches at start and locks again after 30 s without a touch. A 1.5 s long press on the screen unlocks it and shows a button bar (Lock, Map, Eco, Menu). System gestures (home, notifications) stay active: a regular app cannot block them.
+- **Volume down, long press**: opens the ride menu (end ride, screen fields, settings, sensors, home while the ride continues).
+- With the screen off, a gesture turns the screen on and shows Spoor over the lock screen (on Android 14+, allow "full screen notifications" in **Réglages → Autorisations Android**).
+
+### Sensors (Bluetooth LE only, no ANT+)
+
+- **Capteurs** (sensors) screen: scan, add, remove. Standard profiles: cycling power (0x1818: power and cadence, e.g. Favero Assioma), heart rate (0x180D), speed and cadence (0x1816).
+- Garmin Varia radar through its proprietary service. Spoor asks for Bluetooth pairing first, which the radar requires. Each new vehicle triggers a vibration.
+- Without a power meter, Spoor shows an **estimated power** from speed, slope, wind, temperature, altitude and the weight of rider and bike. It is an estimate (±15 to 25 %).
+- The phone's barometer, when present, gives a steadier altitude for slope and elevation gain.
+
+### Bikes and rider
+
+- **Vélos et cycliste** (bikes and rider): rider weight with gear, and a list of bikes (name, type road / gravel / MTB / city, weight, sensors mounted on it).
+- Spoor picks the first bike whose sensor is sending; otherwise the first bike without sensors (the default bike). The bike type sets drag and rolling resistance for the estimated power.
+- Tyre size (from a list) only appears when you have a speed sensor.
+
+### Recording
+
+- GPS at 1 Hz from the GNSS chip (`LocationManager`, no Google services): speed, distance, moving time, elevation gain (counted only while riding).
+- **Auto-pause** below 3 km/h for 5 s (can be turned off): averages and moving time exclude pauses.
+- At the end of a ride, the track is saved as **GPX** in `Downloads/Spoor/spoor-YYYY-MM-DD-HHMM.gpx`, one point per second, with power, heart rate and cadence in the extensions read by Strava and Komoot.
+- A **battery log** is saved next to it (`…-batterie.csv`, one line every 30 s: percentage, current, voltage, temperature, screen and GPS state), with a summary on the home screen (% per hour, estimated battery life).
+
+### Weather
+
+Wind and temperature come from [Open-Meteo](https://open-meteo.com/) (free, no key), refreshed every 10 minutes from your position rounded to about 1 km. They need a network connection and are only fetched when the wind or temperature field is shown. The phone's temperature sensor is used instead when it has one (rare).
+
+### Strava
+
+Optional. Spoor can import your bikes and weight, and upload each ride automatically. Each user creates their own Strava API application; the client ID and secret stay on the phone and are never in this repository.
+
+1. On strava.com, open **Settings → My API Application** (<https://www.strava.com/settings/api>).
+2. Fill in: application name `Spoor`, category `Training`, website `https://github.com/madef/Spoor`, and **Authorization Callback Domain**: `localhost`.
+3. In Spoor, open **Strava**, paste the client ID and secret, then tap **Se connecter à Strava** and accept in the browser.
+4. Spoor then imports your bikes and weight. The **Envoyer automatiquement chaque sortie à Strava** option (automatic upload) is on by default.
+
+The upload sends the GPX file at the end of the ride. Strava then processes it on its side for a few minutes.
+
+## Install
+
+Each push to `main` builds the APK with GitHub Actions and publishes it in the **test** release:
 <https://github.com/madef/spoor/releases/tag/test>
 
-1. Sur le téléphone, ouvrir ce lien et télécharger `spoor-test.apk`.
-2. Ouvrir le fichier ; Android demande d'autoriser l'installation depuis le navigateur (« sources inconnues ») : accepter.
-3. Lancer Spoor, accorder Bluetooth et notifications.
+1. On the phone, open that link and download `spoor-test.apk`.
+2. Open the file. Android asks to allow installs from the browser ("unknown sources"): accept.
+3. Start Spoor and grant Bluetooth, location and notifications.
 
-L'APK est signé avec une clé de test commune (`app/debug.keystore`), ce qui permet d'installer les versions suivantes par-dessus sans désinstaller. Cette clé ne doit pas servir pour une version publique.
+Requirements: Android 12 or later (minSdk 31), Bluetooth LE. GPS, proximity sensor and barometer are used when present.
 
-## Compiler soi-même
+**Updates**: when it starts (never during a ride), Spoor reads the build number published in the test release (`version.txt`) and offers to install the new version. You can also check from **Mise à jour** on the home screen. All test builds are signed with a shared test key (`app/debug.keystore`), so a new build installs over the previous one without uninstalling. That key must never be used for a public release.
+
+**Diagnostic**: raw sensor values, gesture log, and a **Tester le réseau** button that checks DNS and HTTP access to GitHub and Open-Meteo.
+
+The app's interface is in French only for now; screen names above are given as they appear in the app.
+
+## Navigation (work in progress, separate app)
+
+Turn-by-turn navigation is being developed on the `claude/project-thread-3lajkq` branch and is **not part of the main app yet**. That branch builds a separate app, **Spoor Nav** (`io.github.madef.spoor.nav`), published in the **nav** pre-release: <https://github.com/madef/spoor/releases/tag/nav>. It installs next to Spoor without replacing it.
+
+What it is trying out:
+
+- Import routes from a GPX file or from your Strava routes. Komoot has no public API: export the tour as GPX in Komoot, then import the file.
+- Turns inferred from the shape of the route (direction change over 35°, no street names), an alert 150 m before each turn, an off-route alert, reverse direction.
+- Offline maps downloaded per region or country (Mapsforge, OpenStreetMap data from download.mapsforge.org) with an orange-on-black theme, and the route on the map.
+- A simulation mode (a virtual rider at 25 km/h) to check the announcements; simulated rides are not sent to Strava.
+
+None of this has been tested outdoors yet, and the map download could not be tested from the build environment.
+
+## Build it yourself
 
 ```
 ./gradlew assembleDebug
 ```
 
-Il faut le SDK Android (compileSdk 35) et Java 17. L'APK sort dans `app/build/outputs/apk/debug/`.
+You need the Android SDK (compileSdk 35) and Java 17. The APK is written to `app/build/outputs/apk/debug/`. Spoor Nav is built on its branch with `./gradlew assembleDebug -PspoorNav=true`.
+
+The main app has no third-party dependency: the interface is built in code (no XML layouts) and the ride screen is drawn on a `Canvas`.
+
+| File | Role |
+|---|---|
+| `SpoorService.kt` | Foreground service: sensors, GPS, proximity, recording, auto-pause |
+| `RideActivity.kt`, `RideView.kt` | Ride screen, gestures, touch lock, eco mode |
+| `BleSensors.kt` | Bluetooth LE connection and decoding (power, heart rate, speed/cadence, radar) |
+| `ProximityGestures.kt` | Single pass, double pass, hand held |
+| `GpsTracker.kt`, `GpxRecorder.kt` | GPS and GPX file |
+| `PowerEstimator.kt`, `Bikes.kt` | Estimated power, bikes |
+| `Wind.kt` | Open-Meteo wind and temperature |
+| `Strava.kt` | Strava OAuth, bikes, upload |
+| `BatteryLogger.kt` | Battery log |
+| `Updater.kt` | Automatic update from the test release |
+
+## License
+
+Spoor is free software, released under the [GNU General Public License v3.0](LICENSE) (GPL-3.0). You may use, study, share and modify it; versions you distribute must stay under the same license, with their source code.
