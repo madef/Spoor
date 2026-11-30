@@ -15,38 +15,51 @@ class MainActivity : Activity() {
 
     private lateinit var settings: Settings
     private lateinit var chips: LinearLayout
-    private lateinit var stopTile: android.view.View
+    private lateinit var stopRow: android.view.View
+    private lateinit var routesBox: LinearLayout
+    private lateinit var rideBox: LinearLayout
+    private lateinit var navPage: ScrollView
+    private lateinit var configPage: ScrollView
+    private val tabViews = mutableListOf<Pair<TextView, android.widget.ImageView>>()
+    private var tab = 0
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val refresh: () -> Unit = { updateStatus() }
-    @Volatile private var lastRideText: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
+        tab = savedInstanceState?.getInt("tab") ?: 0
 
-        val root = column()
-        root.setPadding(dp(16), dp(12), dp(16), dp(20))
+        // ---- Onglet Naviguer : démarrer en libre ou sur un itinéraire récent, dernière sortie.
+        val nav = column()
+        nav.setPadding(dp(16), dp(12), dp(16), dp(20))
         // État : une pastille par source (GPS pendant une sortie, capteurs), orange quand elle émet.
         chips = row()
-        root.add(android.widget.HorizontalScrollView(this).apply {
+        nav.add(android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(chips)
         })
-
-        root.add(section("NAVIGUER"))
-        root.add(buildTile(HomeTile(R.drawable.ic_play, { startTitle() }, { startStatus() }, accent = true, wide = true) {
-            if (ensurePermissions()) startActivity(Intent(this, RideActivity::class.java))
+        nav.add(section("NAVIGUER"))
+        nav.add(buildTile(HomeTile(R.drawable.ic_play, { startTitle() }, { startStatus() }, accent = true, wide = true) {
+            if (!ensurePermissions()) return@HomeTile
+            // Sortie libre : on quitte l'itinéraire suivi ; pendant une sortie, on la reprend telle quelle.
+            if (!Hub.serviceRunning) Routes(this).activeId = null
+            startActivity(Intent(this, RideActivity::class.java))
         }))
-        stopTile = root.add(buildTile(HomeTile(R.drawable.ic_stop, { "Terminer la sortie" }, { "Enregistre et envoie la sortie" }, accent = true, wide = true) {
+        stopRow = nav.add(buildTile(HomeTile(R.drawable.ic_stop, { "Terminer la sortie" }, { "Enregistre et envoie la sortie" }, accent = true, wide = true) {
             SpoorService.stop(this)
         }))
-        val navGrid = root.add(column()) as LinearLayout
-        addTiles(navGrid, listOf(
-            HomeTile(R.drawable.ic_route, { "Mes itinéraires" }, { routesStatus() }, accent = true) { startActivity(Intent(this, RoutesActivity::class.java)) },
-            HomeTile(R.drawable.ic_rides, { "Mes sorties" }, { lastRideText ?: "Distance, temps, dénivelé" }, accent = true) { startActivity(Intent(this, RidesActivity::class.java)) },
-        ))
+        nav.add(section("MES ITINÉRAIRES"))
+        routesBox = nav.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
+        nav.add(section("MES SORTIES"))
+        rideBox = nav.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
+        navPage = ScrollView(this).apply { addView(nav) }
 
-        root.add(section("CONFIGURATION"))
-        val grid = root.add(column()) as LinearLayout
+        // ---- Onglet Configuration : tuiles grises.
+        val conf = column()
+        conf.setPadding(dp(16), dp(12), dp(16), dp(20))
+        conf.add(section("CONFIGURATION"))
+        val grid = conf.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
         addTiles(grid, listOf(
             HomeTile(R.drawable.ic_offline, { "Cartes hors ligne" }, { mapsStatus() }) { startActivity(Intent(this, MapsActivity::class.java)) },
             HomeTile(R.drawable.ic_tiles, { "Profils d'écran" }, { "Utilisé : " + settings.activeProfile.name }) { startActivity(Intent(this, ProfilesActivity::class.java)) },
@@ -59,17 +72,69 @@ class MainActivity : Activity() {
                 if (ensurePermissions()) startActivity(Intent(this, RideTestActivity::class.java))
             },
         ))
+        configPage = ScrollView(this).apply { addView(conf) }
 
-        setContentView(ScrollView(this).apply { addView(root) })
+        // ---- Barre d'onglets en bas.
+        val fg = TextView(this).currentTextColor
+        val tabs = row().apply {
+            setPadding(0, dp(6), 0, dp(10))
+            background = android.graphics.drawable.LayerDrawable(arrayOf(
+                android.graphics.drawable.ColorDrawable(android.graphics.Color.argb(0x30, android.graphics.Color.red(fg), android.graphics.Color.green(fg), android.graphics.Color.blue(fg))),
+                android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK),
+            )).apply { setLayerInset(1, 0, dp(1), 0, 0) }
+        }
+        listOf(R.drawable.ic_play to "Naviguer", R.drawable.ic_gear to "Configuration").forEachIndexed { i, (icon, label) ->
+            val cell = column().apply {
+                setPadding(0, dp(4), 0, dp(4))
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(4), 0, dp(4))
+                isClickable = true
+                setOnClickListener { selectTab(i) }
+            }
+            val iv = android.widget.ImageView(this).apply { setImageResource(icon) }
+            cell.addView(iv, LinearLayout.LayoutParams(dp(24), dp(24)))
+            val tv = text(label, 12f).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL }
+            cell.addView(tv)
+            tabViews += tv to iv
+            tabs.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+
+        val pages = android.widget.FrameLayout(this).apply {
+            addView(navPage); addView(configPage)
+        }
+        setContentView(column().apply {
+            setPadding(0, 0, 0, 0)
+            addView(pages, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(tabs, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        })
+        selectTab(tab)
         ensurePermissions()
         // Recherche discrète au lancement, jamais pendant une sortie.
         if (savedInstanceState == null && !Hub.serviceRunning) Updater.check(this, quiet = true)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("tab", tab)
+    }
+
+    private fun selectTab(i: Int) {
+        tab = i
+        navPage.visibility = if (i == 0) android.view.View.VISIBLE else android.view.View.GONE
+        configPage.visibility = if (i == 1) android.view.View.VISIBLE else android.view.View.GONE
+        val fg = TextView(this).currentTextColor
+        tabViews.forEachIndexed { j, (tv, iv) ->
+            val c = if (j == i) SPOOR_ORANGE else android.graphics.Color.argb(0x99, android.graphics.Color.red(fg), android.graphics.Color.green(fg), android.graphics.Color.blue(fg))
+            tv.setTextColor(c)
+            iv.imageTintList = android.content.res.ColorStateList.valueOf(c)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         Hub.addDataListener(refresh)
         updateStatus()
+        renderRoutes()
         loadLastRide()
     }
 
@@ -137,17 +202,92 @@ class MainActivity : Activity() {
     private fun activeRouteName(): String? =
         Routes(this).let { r -> r.activeId?.let { id -> r.list().firstOrNull { it.id == id }?.name } }
 
-    private fun startTitle(): String = when {
-        Hub.serviceRunning -> "Reprendre la sortie"
-        activeRouteName() != null -> "Démarrer la sortie"
-        else -> "Démarrer une sortie libre"
-    }
+    private fun startTitle(): String =
+        if (Hub.serviceRunning) "Reprendre la sortie" else "Démarrer une sortie libre"
 
     private fun startStatus(): String {
-        val route = activeRouteName()
+        if (Hub.serviceRunning) return activeRouteName()?.let { "Avec « $it »" } ?: "Sortie libre en cours"
         val bike = settings.defaultBikeId?.let { id -> settings.bikes.firstOrNull { it.id == id }?.name }
-        val tail = listOfNotNull("Profil " + settings.activeProfile.name, bike?.let { "vélo $it" }).joinToString(" · ")
-        return if (route != null) "Avec « $route » · $tail" else tail
+        return listOfNotNull("Sans itinéraire", "profil " + settings.activeProfile.name, bike?.let { "vélo $it" }).joinToString(" · ")
+    }
+
+    /** Petit bouton à contour orange (« Suivre »), plus bas que les boutons habituels. */
+    private fun smallButton(label: String, filled: Boolean, onClick: () -> Unit): TextView = text(label, 13f, true).apply {
+        setTextColor(if (filled) android.graphics.Color.BLACK else SPOOR_ORANGE)
+        setPadding(dp(14), dp(6), dp(14), dp(6))
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dp(99).toFloat()
+            setStroke(dp(2), SPOOR_ORANGE)
+            if (filled) setColor(SPOOR_ORANGE)
+        }
+        isClickable = true
+        setOnClickListener { onClick() }
+    }
+
+    private fun outlinedBox(): LinearLayout = LinearLayout(this).apply {
+        val fg = TextView(this@MainActivity).currentTextColor
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), android.graphics.Color.argb(0x40, android.graphics.Color.red(fg), android.graphics.Color.green(fg), android.graphics.Color.blue(fg)))
+        }
+        isClickable = true
+        foreground = getDrawable(android.R.drawable.list_selector_background)
+    }
+
+    private fun link(label: String, onClick: () -> Unit): TextView = text(label, 14f).apply {
+        setTextColor(SPOOR_ORANGE)
+        setPadding(dp(6), dp(8), dp(6), dp(8))
+        isClickable = true
+        setOnClickListener { onClick() }
+    }
+
+    /** Itinéraires récents (le suivi en premier) avec vignette ; « Suivre » démarre la sortie dessus. */
+    private fun renderRoutes() {
+        routesBox.removeAllViews()
+        val routes = Routes(this)
+        val all = routes.list()
+        val active = routes.activeId
+        val recent = all.reversed().sortedByDescending { it.id == active }.take(3)
+        if (all.isEmpty()) routesBox.add(text("Aucun itinéraire. Importe-en depuis Komoot, Strava ou un fichier GPX.", 14f).apply { alpha = 0.7f; setPadding(dp(6), 0, dp(6), 0) })
+        val w = dp(64); val h = dp(48)
+        recent.forEach { e ->
+            val box = outlinedBox().apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setOnClickListener { startActivity(Intent(this@MainActivity, RouteActivity::class.java).putExtra(RouteActivity.EXTRA_ID, e.id)) }
+            }
+            val thumb = android.widget.ImageView(this).apply {
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                clipToOutline = true
+                background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(android.graphics.Color.BLACK) }
+            }
+            box.addView(thumb, LinearLayout.LayoutParams(w, h))
+            val texts = column().apply { setPadding(dp(10), 0, dp(8), 0) }
+            texts.addView(text(e.name, 15f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            texts.addView(text(String.format(java.util.Locale.FRANCE, "%.0f km", e.lengthM / 1000) +
+                (if (e.gainM > 0) " · ${e.gainM.toInt()} m" else "") + " · ${e.source}", 12.5f).apply { alpha = 0.7f })
+            box.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val followed = e.id == active && Hub.serviceRunning
+            box.addView(smallButton(if (followed) "Suivi" else "Suivre", followed) {
+                if (!ensurePermissions()) return@smallButton
+                routes.activeId = e.id
+                if (Hub.serviceRunning) routes.load(e.id)?.let { Navigator.start(it) }
+                startActivity(Intent(this, RideActivity::class.java))
+            })
+            routesBox.addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+            kotlin.concurrent.thread(name = "vignette-accueil") {
+                val bmp = runCatching {
+                    RideTrack.cachedThumbnail(this, "route:${e.id}", w, h) {
+                        routes.load(e.id)?.let { r -> RideTrack.fromPoints(r.lat, r.lon, r.ele) }
+                    }
+                }.getOrNull()
+                main.post { if (!isDestroyed && bmp != null) thumb.setImageBitmap(bmp) }
+            }
+        }
+        routesBox.add(link(if (all.isEmpty()) "Importer un itinéraire ›" else "Tous les itinéraires (${all.size}) ›") {
+            startActivity(Intent(this, RoutesActivity::class.java))
+        })
     }
 
     private fun chip(label: String, on: Boolean): TextView = TextView(this).apply {
@@ -186,7 +326,7 @@ class MainActivity : Activity() {
 
     private fun updateStatus() {
         tileTexts.forEach { (title, st, t) -> title.text = t.title(); st.text = t.status() }
-        stopTile.visibility = if (Hub.serviceRunning) android.view.View.VISIBLE else android.view.View.GONE
+        stopRow.visibility = if (Hub.serviceRunning) android.view.View.VISIBLE else android.view.View.GONE
         chips.removeAllViews()
         val list = mutableListOf<Pair<String, Boolean>>()
         if (Hub.serviceRunning) list += (if (Hub.gpsFresh) "GPS" else "GPS en attente") to Hub.gpsFresh
@@ -202,14 +342,40 @@ class MainActivity : Activity() {
         chips.visibility = if (list.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
     }
 
-    /** Résumé de la dernière sortie pour la tuile « Mes sorties » (lecture des GPX hors du fil principal). */
+    /** Dernière sortie (lecture des GPX hors du fil principal) : date et chiffres clés. */
     private fun loadLastRide() {
-        Thread {
-            val last = runCatching { Rides.list(this).firstOrNull() }.getOrNull() ?: return@Thread
-            val day = java.text.SimpleDateFormat("d MMM", java.util.Locale.FRANCE).format(java.util.Date(last.startMs))
-            lastRideText = "Dernière : $day · " + String.format(java.util.Locale.FRANCE, "%.0f km", last.distanceM / 1000)
-            runOnUiThread { updateStatus() }
-        }.start()
+        kotlin.concurrent.thread(name = "derniere-sortie") {
+            val last = runCatching { Rides.list(this).firstOrNull() }.getOrNull()
+            main.post { if (!isDestroyed) renderLastRide(last) }
+        }
+    }
+
+    private fun renderLastRide(last: RideSummary?) {
+        rideBox.removeAllViews()
+        if (last != null) {
+            val box = outlinedBox().apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(12))
+                setOnClickListener { startActivity(Intent(this@MainActivity, RideDetailActivity::class.java).putExtra("name", last.name)) }
+            }
+            val fr = java.util.Locale.FRANCE
+            box.addView(text(java.text.SimpleDateFormat("EEEE d MMMM, HH:mm", fr).format(java.util.Date(last.startMs))
+                .replaceFirstChar { it.uppercase() }, 13f).apply { alpha = 0.7f })
+            val figures = row().apply { setPadding(0, dp(6), 0, 0) }
+            fun fig(value: String, unit: String) {
+                val c = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, dp(18), 0) }
+                c.addView(text(value, 20f, true).apply { typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD) })
+                c.addView(text(unit, 11f).apply { alpha = 0.6f })
+                figures.addView(c)
+            }
+            fig(String.format(fr, "%.1f", last.distanceM / 1000), "km")
+            fig(String.format(fr, "%d:%02d", last.movingS / 3600, last.movingS % 3600 / 60), "temps")
+            fig("${last.gainM.toInt()}", "m D+")
+            last.avgPower?.let { fig("$it", "W moy.") }
+            box.addView(figures)
+            rideBox.addView(box)
+        } else rideBox.add(text("Aucune sortie pour l'instant.", 14f).apply { alpha = 0.7f; setPadding(dp(6), 0, dp(6), 0) })
+        rideBox.add(link("Toutes les sorties ›") { startActivity(Intent(this, RidesActivity::class.java)) })
     }
 
     private fun neededPermissions(): List<String> {
