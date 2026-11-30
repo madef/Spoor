@@ -110,6 +110,11 @@ class Settings(context: Context) {
         }
         set(v) = prefs.edit().putString("bikes", org.json.JSONArray(v.map { it.toJson() }).toString()).apply()
 
+    /** Vélo pris quand aucun capteur associé n'émet (identifiant, ou null = choix automatique). */
+    var defaultBikeId: String?
+        get() = prefs.getString("defaultBikeId", null)
+        set(v) = prefs.edit().putString("defaultBikeId", v).apply()
+
     /** Poids du cycliste équipé (kg), pour la puissance estimée. */
     var riderKg: Long
         get() = prefs.getLong("riderKg", 75)

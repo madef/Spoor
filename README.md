@@ -53,7 +53,7 @@ The proximity sensor (top of the screen) is read by a foreground service, also w
 ### Bikes and rider
 
 - **Vélos et cycliste** (bikes and rider): rider weight with gear, and a list of bikes (name, type road / gravel / MTB / city, weight, sensors mounted on it).
-- Spoor picks the first bike whose sensor is sending; otherwise the first bike without sensors (the default bike). The bike type sets drag and rolling resistance for the estimated power.
+- Spoor picks the first bike whose sensor is sending; otherwise the default bike, chosen in the Vélos screen (failing that, the first bike without sensors). The bike type sets drag and rolling resistance for the estimated power.
 - Tyre size (from a list) only appears when you have a speed sensor.
 
 ### Recording

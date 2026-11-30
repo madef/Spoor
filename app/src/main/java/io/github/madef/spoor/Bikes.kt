@@ -40,14 +40,23 @@ data class Bike(
 
 object Bikes {
     /**
-     * Vélo actif : le premier dont un capteur associé a émis récemment ; sinon le premier
-     * vélo sans capteur associé (vélo par défaut) ; sinon le premier de la liste.
+     * Vélo actif : le premier dont un capteur associé a émis récemment ; sinon le vélo par défaut.
      */
     fun active(settings: Settings): Bike? {
         val bikes = settings.bikes
         if (bikes.isEmpty()) return null
         val activeSensors = Hub.activeSensors()
         return bikes.firstOrNull { b -> b.sensors.any { it in activeSensors } }
+            ?: default(settings, bikes)
+    }
+
+    /**
+     * Vélo par défaut : celui choisi dans l'écran Vélos ; sinon le premier vélo sans capteur
+     * associé ; sinon le premier de la liste.
+     */
+    fun default(settings: Settings, bikes: List<Bike> = settings.bikes): Bike? {
+        if (bikes.isEmpty()) return null
+        return bikes.firstOrNull { it.id == settings.defaultBikeId }
             ?: bikes.firstOrNull { it.sensors.isEmpty() }
             ?: bikes.first()
     }

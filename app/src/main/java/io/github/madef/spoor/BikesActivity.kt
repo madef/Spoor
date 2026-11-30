@@ -17,6 +17,7 @@ class BikesActivity : Activity() {
 
     private lateinit var settings: Settings
     private lateinit var list: LinearLayout
+    private lateinit var defaultRow: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,9 +40,10 @@ class BikesActivity : Activity() {
             })
         })
         root.add(section("VÉLOS"))
-        root.add(text("Spoor prend le premier vélo dont un capteur émet. Sinon, il prend le premier vélo " +
-            "sans capteur associé, qui sert de vélo par défaut. Le type règle l'aérodynamisme et le roulement " +
-            "pour la puissance estimée.", 14f).apply { alpha = 0.7f })
+        root.add(text("Spoor prend le vélo dont un capteur émet. Sinon, il prend le vélo par défaut, " +
+            "choisi ci-dessous. Le type règle l'aérodynamisme et le roulement pour la puissance estimée.", 14f)
+            .apply { alpha = 0.7f })
+        defaultRow = root.add(listItem("Vélo par défaut", "") { chooseDefault() }) as LinearLayout
         list = root.add(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }) as LinearLayout
         root.add(button("Ajouter un vélo") { edit(null) })
         setContentView(ScrollView(this).apply { addView(root) })
@@ -53,11 +55,35 @@ class BikesActivity : Activity() {
         val bikes = settings.bikes
         if (bikes.isEmpty()) list.add(text("Aucun vélo. Sans vélo, la puissance estimée suppose un gravel de 10 kg.", 15f))
         val names = settings.sensors.associate { it.address to it.name }
+        val def = Bikes.default(settings, bikes)
+        defaultRow.visibility = if (bikes.size > 1) android.view.View.VISIBLE else android.view.View.GONE
+        setSummary(defaultRow, (def?.name ?: "") + "\nPris pour les sorties quand aucun capteur de vélo n'émet. Toucher pour changer.")
         for (b in bikes) {
-            val sensors = if (b.sensors.isEmpty()) "vélo par défaut (aucun capteur associé)"
+            val sensors = if (b.sensors.isEmpty()) "aucun capteur associé"
             else b.sensors.joinToString { names[it] ?: it }
-            list.add(listItem(b.name, "${b.type.label} · ${fmtKg(b.weightKg)} kg\n$sensors") { edit(b) })
+            val mark = if (b.id == def?.id) " · par défaut" else ""
+            list.add(listItem(b.name, "${b.type.label} · ${fmtKg(b.weightKg)} kg$mark\n$sensors") { edit(b) })
         }
+    }
+
+    /** Remplace le résumé (deuxième texte) d'une ligne créée par listItem. */
+    private fun setSummary(item: LinearLayout, value: String) {
+        (0 until item.childCount).map { item.getChildAt(it) }
+            .filterIsInstance<android.widget.TextView>().getOrNull(1)?.text = value
+    }
+
+    private fun chooseDefault() {
+        val bikes = settings.bikes
+        val current = bikes.indexOfFirst { it.id == Bikes.default(settings, bikes)?.id }
+        AlertDialog.Builder(this)
+            .setTitle("Vélo par défaut")
+            .setSingleChoiceItems(bikes.map { it.name }.toTypedArray(), current) { d, which ->
+                settings.defaultBikeId = bikes[which].id
+                d.dismiss()
+                render()
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
     }
 
     private fun fmtKg(v: Double) = if (v % 1.0 == 0.0) v.toInt().toString() else v.toString()

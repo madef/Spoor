@@ -53,7 +53,7 @@ Le capteur de proximité (en haut de l'écran) est lu par un service au premier 
 ### Vélos et cycliste
 
 - **Vélos et cycliste** : poids du cycliste équipé et liste des vélos (nom, type route / gravel / VTT / ville, poids, capteurs montés dessus).
-- Spoor prend le premier vélo dont un capteur émet ; sinon le premier vélo sans capteur associé (le vélo par défaut). Le type règle l'aérodynamisme et le roulement pour la puissance estimée.
+- Spoor prend le premier vélo dont un capteur émet ; sinon le vélo par défaut, choisi dans l’écran Vélos (à défaut, le premier vélo sans capteur associé). Le type règle l’aérodynamisme et le roulement pour la puissance estimée.
 - La taille des pneus (choisie dans une liste) n'apparaît que si vous avez un capteur de vitesse.
 
 ### Enregistrement
