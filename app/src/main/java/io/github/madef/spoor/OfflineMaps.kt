@@ -171,7 +171,11 @@ object OfflineMaps {
         @Volatile var available = false
             private set
         @Volatile private var generation = 0
-        private val cache = object : LruCache<String, Bitmap>(48) {}
+        private val cache = object : LruCache<String, Bitmap>(96) {}
+        /** Tuiles visibles au dernier affichage : une tuile qui n'y est plus n'est pas dessinée. */
+        @Volatile private var wanted: Set<String> = emptySet()
+        /** Dossier des tuiles déjà dessinées, propre au jeu de cartes installé et au thème. */
+        @Volatile private var diskDir: File? = null
         private val queued = ConcurrentHashMap.newKeySet<String>()
 
         val tileSize: Int get() = display?.tileSize ?: 256
@@ -207,6 +211,10 @@ object OfflineMaps {
                 store = multi; display = dm; theme = tf
                 renderer = DatabaseRenderer(multi, AndroidGraphicFactory.INSTANCE, InMemoryTileCache(4),
                     TileBasedLabelStore(64), true, true, null)
+                val sig = (files.joinToString { "${it.name}:${it.file.length()}" } + THEME_VERSION).hashCode().toUInt().toString(16)
+                val base = File(ctx.cacheDir, "tuiles")
+                base.listFiles()?.filter { it.name != sig }?.forEach { it.deleteRecursively() }
+                diskDir = File(base, sig).apply { mkdirs() }
                 available = true
                 Hub.log("Cartes hors ligne : ${files.joinToString { it.name }}")
             } catch (e: Exception) {
@@ -231,6 +239,15 @@ object OfflineMaps {
             worker?.post {
                 try {
                     if (gen != generation) return@post
+                    // Déjà dessinée lors d'un affichage précédent : lue sur le disque, bien plus vite.
+                    val f = diskDir?.let { File(it, "${z}_${x}_$y.png") }
+                    if (f != null && f.isFile) {
+                        android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply {
+                            inPreferredConfig = Bitmap.Config.RGB_565
+                        })?.let { cache.put(key, it); Hub.notifyData(); return@post }
+                    }
+                    // Plus à l'écran (carte déplacée ou zoomée entre-temps) : inutile de la dessiner.
+                    if (key !in wanted) return@post
                     val r = renderer ?: return@post
                     val job = RendererJob(Tile(x, y, z.toByte(), tileSize), store, theme, display, 1f, false, false)
                     val tb = r.executeJob(job) ?: return@post
@@ -238,6 +255,7 @@ object OfflineMaps {
                     tb.decrementRefCount()
                     cache.put(key, bmp)
                     Hub.notifyData()
+                    if (f != null) runCatching { f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
                 } catch (e: Exception) {
                     Hub.log("Rendu de carte impossible : ${e.message}")
                 } finally {
@@ -318,6 +336,10 @@ object OfflineMaps {
         }.getOrNull()
 
         private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        private val srcRect = android.graphics.Rect()
+        private val dstRect = android.graphics.RectF()
+        /** À changer quand le thème change, pour ne pas reprendre d'anciennes tuiles du disque. */
+        private const val THEME_VERSION = "theme-2"
 
         /**
          * Dessine le fond de carte centré sur (lat, lon), tourné de [headingDeg], à l'échelle
@@ -343,9 +365,29 @@ object OfflineMaps {
             c.rotate(-headingDeg.toFloat())
             c.scale(scale, scale)
             c.translate(-wx.toFloat(), -wy.toFloat())
-            for (ty in y0..y1) for (tx in x0..x1) {
-                val bmp = get(Math.floorMod(tx, n.toInt()), ty, z) ?: continue
-                c.drawBitmap(bmp, (tx * t).toFloat(), (ty * t).toFloat(), tilePaint)
+            // Les tuiles du centre d'abord ; en attendant une tuile, on agrandit une tuile
+            // moins détaillée déjà prête (image floue plutôt que noire).
+            val tiles = ArrayList<IntArray>()
+            for (ty in y0..y1) for (tx in x0..x1) tiles += intArrayOf(tx, ty)
+            val ctx = wx / t; val cty = wy / t
+            tiles.sortBy { (it[0] + 0.5 - ctx).pow(2) + (it[1] + 0.5 - cty).pow(2) }
+            wanted = tiles.map { "$z/${Math.floorMod(it[0], n.toInt())}/${it[1]}" }.toHashSet()
+            for ((tx, ty) in tiles.map { it[0] to it[1] }) {
+                val bmp = get(Math.floorMod(tx, n.toInt()), ty, z)
+                if (bmp != null) { c.drawBitmap(bmp, (tx * t).toFloat(), (ty * t).toFloat(), tilePaint); continue }
+                for (up in 1..4) {
+                    val pz = z - up
+                    if (pz < 0) break
+                    val px = Math.floorMod(tx, n.toInt()) shr up; val py = ty shr up
+                    val parent = cache.get("$pz/$px/$py") ?: continue
+                    val sub = t shr up
+                    val sx = (Math.floorMod(tx, n.toInt()) - (px shl up)) * sub
+                    val sy = (ty - (py shl up)) * sub
+                    srcRect.set(sx, sy, sx + sub, sy + sub)
+                    dstRect.set((tx * t).toFloat(), (ty * t).toFloat(), ((tx + 1) * t).toFloat(), ((ty + 1) * t).toFloat())
+                    c.drawBitmap(parent, srcRect, dstRect, tilePaint)
+                    break
+                }
             }
             c.restore()
         }

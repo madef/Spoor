@@ -92,6 +92,14 @@ class RideMapActivity : Activity() {
             setMargins(dp(12), 0, dp(12), dp(40))
         })
         setContentView(root)
+        // Les boutons du haut sous la barre d'état, la légende du bas au-dessus de la barre de gestes.
+        root.setOnApplyWindowInsetsListener { _, ins ->
+            val bars = ins.getInsets(android.view.WindowInsets.Type.systemBars())
+            top.setPadding(dp(12), dp(12) + bars.top, dp(12), dp(12))
+            (info.layoutParams as FrameLayout.LayoutParams).bottomMargin = dp(40) + bars.bottom
+            info.requestLayout()
+            ins
+        }
         map.onSelect = { i -> track?.let { info.text = if (i >= 0) it.describe(i) else "Touche la trace pour voir le point" } }
         thread {
             val t = TrackCache.get(this, name)
