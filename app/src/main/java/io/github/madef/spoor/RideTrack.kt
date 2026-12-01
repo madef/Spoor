@@ -323,6 +323,14 @@ class TrackMapView(context: Context, private val interactive: Boolean) : android
     override fun onAttachedToWindow() { super.onAttachedToWindow(); Hub.addDataListener(refresh) }
     override fun onDetachedFromWindow() { Hub.removeDataListener(refresh); super.onDetachedFromWindow() }
 
+    /** Centre la carte sur le point [i] à l'échelle [metersPerPixel] et le surligne. */
+    fun focus(i: Int, metersPerPixel: Double) {
+        val t = track ?: return
+        if (i !in 0 until t.size) return
+        cx = t.x[i]; cy = t.y[i]; mpp = metersPerPixel; fitted = true
+        selected = i
+    }
+
     private fun fit() {
         val t = track ?: return
         if (width == 0 || height == 0) return

@@ -128,6 +128,11 @@
             android:parentActivityName=".RoutesActivity" />
 
         <activity
+            android:name=".TurnsActivity"
+            android:exported="false"
+            android:label="Virages"
+            android:parentActivityName=".RouteActivity" />
+        <activity
             android:name=".StravaRoutesActivity"
             android:exported="false"
             android:label="Itinéraires Strava"

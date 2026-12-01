@@ -131,12 +131,6 @@ class RoutesActivity : Activity() {
         addRows(0, minOf(visible.size, shown), active)
         updateMore()
 
-        list.add(section("SANS ITINÉRAIRE"))
-        list.add(listItem("Sortie libre" + if (active == null) "  · choisi" else "", "Pas de navigation, écran habituel") {
-            routes.activeId = null
-            if (Navigator.active) Navigator.stop()
-            render()
-        })
     }
 
     private fun link(label: String, onClick: () -> Unit) = text(label, 14f).apply {
@@ -338,7 +332,6 @@ class RouteActivity : Activity() {
         root.add(actions)
         root.add(text("Simuler : un cycliste virtuel parcourt le tracé à 25 km/h pour voir les annonces. La sortie ainsi lancée n'est pas envoyée à Strava.", 13f).apply { alpha = 0.6f })
 
-        root.add(section("VIRAGES DÉTECTÉS"))
         val turnsBox = root.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
         turnsBox.add(text("Lecture du tracé…", 14f))
         setContentView(ScrollView(this).apply { addView(root) })
@@ -359,9 +352,10 @@ class RouteActivity : Activity() {
                 legendBox.addView(trackLegend(coloring, dark = false))
                 checkCoverage(route)
                 showStats(statsBox, entry, route)
-                turnsBox.add(text("Déduits de la forme du tracé (changement de direction de plus de 35°). Pas de noms de rue.", 13f).apply { alpha = 0.6f })
-                turnsBox.add(turnRow("0,0 km", "Départ"))
-                route.turns.forEach { turnsBox.add(turnRow(String.format(Locale.FRANCE, "%.1f km", it.atM / 1000), it.kind.label)) }
+                val n = route.turns.count { it.kind != TurnKind.ARRIVE }
+                turnsBox.add(button("Virages détectés ($n) ›") {
+                    startActivity(Intent(this, TurnsActivity::class.java).putExtra(EXTRA_ID, id))
+                })
             }
         }
     }
@@ -424,11 +418,6 @@ class RouteActivity : Activity() {
         box.add(r)
     }
 
-    private fun turnRow(at: String, what: String): View = row().apply {
-        setPadding(0, dp(6), 0, dp(6))
-        add(TextView(context).apply { text = at; textSize = 14f; alpha = 0.6f; setWidth(dp(80)) })
-        add(TextView(context).apply { text = what; textSize = 15f })
-    }
 
     /** Indique si une carte hors ligne couvre le départ et l'arrivée. */
     private fun checkCoverage(route: Route) {
@@ -449,6 +438,83 @@ class RouteActivity : Activity() {
 
     companion object {
         const val EXTRA_ID = "id"
+    }
+}
+
+/**
+ * Virages d'un itinéraire : carte (un appui sur un virage la centre dessus), bilan (gauche/droite,
+ * serrés, espacement, plus longue portion sans virage) et liste détaillée.
+ */
+class TurnsActivity : Activity() {
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val id = intent.getStringExtra(RouteActivity.EXTRA_ID) ?: return finish()
+        val root = column()
+        val scroll = ScrollView(this).apply { addView(root) }
+        val map = TrackMapView(this, interactive = true)
+        root.addView(map, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(300)))
+        val info = root.add(text("Lecture du tracé…", 14f)) as TextView
+        val box = root.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
+        setContentView(scroll)
+        thread(name = "virages") {
+            val route = Routes(this).load(id)
+            val track = route?.let { Dem.init(this); RideTrack.fromPoints(it.lat, it.lon, it.ele) }
+            val coloring = track?.coloring(TrackMode.SLOPE)
+            main.post {
+                if (isDestroyed) return@post
+                if (route == null || track == null) { info.text = "Fichier introuvable ou illisible."; return@post }
+                title = "Virages · ${route.name}"
+                map.track = track; map.coloring = coloring
+                val turns = route.turns.filter { it.kind != TurnKind.ARRIVE }
+                // Indice du point du tracé le plus proche de chaque virage (même points que la carte).
+                fun indexAt(m: Double): Int {
+                    var lo = 0; var hi = route.size - 1
+                    while (lo < hi) { val mid = (lo + hi) / 2; if (route.cum[mid] < m) lo = mid + 1 else hi = mid }
+                    return lo
+                }
+                map.labels = turns.mapIndexed { k, t -> indexAt(t.atM) to "${k + 1}" }
+                info.text = "Déduits de la forme du tracé (changement de direction de plus de 35° sur 20 m). Pas de noms de rue. " +
+                    "Un appui sur un virage centre la carte dessus."
+                box.add(section("BILAN"))
+                val left = turns.count { it.delta < 0 }
+                fun line(label: String, value: String) { val r = row(); r.add(text(label, 15f), 1f); r.add(text(value, 15f)); box.add(r) }
+                line("Virages", "${turns.size} · $left à gauche · ${turns.size - left} à droite")
+                line("Serrés et demi-tours", "${turns.count { it.kind == TurnKind.SHARP_LEFT || it.kind == TurnKind.SHARP_RIGHT || it.kind == TurnKind.U_TURN }}")
+                line("Légers", "${turns.count { it.kind == TurnKind.SLIGHT_LEFT || it.kind == TurnKind.SLIGHT_RIGHT }}")
+                if (turns.isNotEmpty()) line("Un virage tous les", km(route.lengthM / turns.size).replace(" km", "") + " km en moyenne")
+                // Plus longue portion sans virage.
+                val marks = listOf(0.0) + turns.map { it.atM } + route.lengthM
+                var best = 0; for (k in 1 until marks.size) if (marks[k] - marks[k - 1] > marks[best + 1] - marks[best]) best = k - 1
+                if (marks.size > 1) line("Plus longue portion sans virage", "${km(marks[best + 1] - marks[best])} (km ${Fmt.dec(marks[best] / 1000)} à ${Fmt.dec(marks[best + 1] / 1000)})")
+                line("Enchaînés (moins de 100 m)", "${turns.zipWithNext().count { (a, b) -> b.atM - a.atM < 100 }}")
+
+                box.add(section("LISTE"))
+                turns.forEachIndexed { k, t ->
+                    val prev = if (k == 0) 0.0 else turns[k - 1].atM
+                    val next = turns.getOrNull(k + 1)
+                    val grade = route.gradeAt(t.atM)
+                    val i = indexAt(t.atM)
+                    val alt = route.ele?.getOrNull(i)
+                    val details = listOfNotNull(
+                        if (k == 0) "${Math.round(t.atM)} m après le départ" else "${Math.round(t.atM - prev)} m après le précédent",
+                        if (Math.abs(grade) >= 1) "pente ${Math.round(grade)} %" else "à plat",
+                        alt?.let { "alt. ${it.toInt()} m" },
+                        if (next != null && next.atM - t.atM < 100) "enchaîné avec le suivant" else null,
+                    ).joinToString(" · ")
+                    val item = listItem("${k + 1}. km ${Fmt.dec(t.atM / 1000)} · ${t.kind.label} · ${Math.round(Math.abs(t.delta))}°", details) {
+                        map.focus(i, 1.2)
+                        scroll.smoothScrollTo(0, 0)
+                    }
+                    box.add(item)
+                }
+                val arrive = route.turns.lastOrNull { it.kind == TurnKind.ARRIVE }
+                if (arrive != null) box.add(listItem("Arrivée · km ${Fmt.dec(arrive.atM / 1000)}", null) {
+                    map.focus(route.size - 1, 1.2); scroll.smoothScrollTo(0, 0)
+                })
+            }
+        }
     }
 }
 
