@@ -64,6 +64,7 @@ object Rides {
 
     fun file(context: Context, name: String): File? {
         if (name.contains('/') || !name.endsWith(".gpx") || name == "en-cours.gpx") return null
+        if (RemoteRides.isRemote(name)) return File(RemoteRides.dir(context), name).takeIf { it.isFile }
         return File(dir(context), name).takeIf { it.isFile }
     }
 

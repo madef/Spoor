@@ -15,13 +15,19 @@ import java.util.Calendar
 import java.util.Locale
 import kotlin.concurrent.thread
 
-/** Liste des sorties, avec les totaux de la semaine, du mois ou de l'année. Pas de carte pour l'instant. */
+/**
+ * Liste des sorties (Spoor, Strava, Komoot, sans doublon), avec les totaux de la semaine, du mois
+ * ou de l'année. Affichée par paquets de 30 pour rester rapide avec des centaines de sorties.
+ */
 class RidesActivity : Activity() {
 
     private enum class Period(val label: String) { WEEK("Semaine"), MONTH("Mois"), YEAR("Année") }
 
     private val main = Handler(Looper.getMainLooper())
-    private var rides: List<RideSummary> = emptyList()
+    private var rides: List<RemoteRides.Entry> = emptyList()
+    private var shown = PAGE
+    private var syncing = false
+    private var syncErrors: List<String> = emptyList()
     private var period = Period.MONTH
     private lateinit var tabs: LinearLayout
     private lateinit var totals: LinearLayout
@@ -43,11 +49,29 @@ class RidesActivity : Activity() {
             list.removeAllViews()
             list.add(text("Lecture des sorties…", 15f))
         }
+        load(sync = true)
+    }
+
+    /** Affiche tout de suite ce qui est sur le téléphone, puis demande les nouvelles sorties à Strava et Komoot. */
+    private fun load(sync: Boolean, force: Boolean = false) {
         thread {
-            val loaded = runCatching { Rides.list(this) }.getOrDefault(emptyList())
+            val local = runCatching { Rides.list(this) }.getOrDefault(emptyList())
+            val merged = runCatching { RemoteRides.merged(this, local) }.getOrElse { local.map { RemoteRides.Entry(it, listOf(RemoteRides.Source.SPOOR), null, null, null) } }
             main.post {
                 if (isDestroyed) return@post
-                rides = loaded
+                rides = merged
+                if (sync) syncing = Strava(this).connected || Komoot(this).connected
+                render()
+            }
+            if (!sync) return@thread
+            val errors = mutableListOf<String>()
+            val changed = runCatching { RemoteRides.sync(this, force, errors) }.getOrElse { errors += it.message ?: "erreur"; false }
+            val again = if (changed) runCatching { RemoteRides.merged(this, local) }.getOrNull() else null
+            main.post {
+                if (isDestroyed) return@post
+                syncing = false
+                syncErrors = errors
+                if (again != null) rides = again
                 render()
             }
         }
@@ -82,7 +106,7 @@ class RidesActivity : Activity() {
     }
 
     private fun render() {
-        val inPeriod = rides.filter { it.startMs >= periodStart() }
+        val inPeriod = rides.map { it.summary }.filter { it.startMs >= periodStart() }
         totals.removeAllViews()
         totals.add(section(periodTitle()))
         val r = row()
@@ -94,34 +118,79 @@ class RidesActivity : Activity() {
 
         list.removeAllViews()
         list.add(section("TOUTES LES SORTIES · ${rides.size}"))
+        if (syncing) list.add(text("Recherche des nouvelles sorties Strava et Komoot…", 13f).apply { alpha = 0.6f })
+        for (e in syncErrors) list.add(text(e, 13f).apply { setTextColor(SPOOR_ORANGE) })
+        if (!syncing) list.add(text("Actualiser Strava et Komoot", 13f).apply {
+            setTextColor(SPOOR_ORANGE)
+            setPadding(0, dp(4), 0, dp(4))
+            setOnClickListener { syncErrors = emptyList(); load(sync = true, force = true) }
+        })
         if (rides.isEmpty()) {
             list.add(text("Aucune sortie pour l'instant. Chaque sortie terminée apparaîtra ici.", 15f))
             return
         }
+        rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        list.add(rows)
+        more = button("") { addRows(shown, minOf(rides.size, shown + PAGE)); shown = minOf(rides.size, shown + PAGE); updateMore() }
+        list.add(more)
+        addRows(0, minOf(rides.size, shown))
+        updateMore()
+    }
+
+    private lateinit var rows: LinearLayout
+    private lateinit var more: Button
+
+    private fun updateMore() {
+        val left = rides.size - shown
+        more.visibility = if (left > 0) android.view.View.VISIBLE else android.view.View.GONE
+        more.text = "Afficher ${minOf(left, PAGE)} de plus ($left restantes)"
+    }
+
+    /** Ajoute les lignes [from, to) et charge leurs vignettes en arrière-plan. */
+    private fun addRows(from: Int, to: Int) {
         val day = SimpleDateFormat("EEE d MMM yyyy · HH:mm", Locale.FRANCE)
-        val thumbs = mutableListOf<Pair<String, android.widget.ImageView>>()
-        for (s in rides) {
+        val thumbs = mutableListOf<Pair<RemoteRides.Entry, android.widget.ImageView>>()
+        for (e in rides.subList(from, to)) {
+            val s = e.summary
             val bike = s.bike?.let { "$it · " } ?: ""
             val summary = "$bike${Fmt.km(s.distanceM)} · ${Fmt.duration(s.movingS)} · ${Fmt.int(s.gainM)} m D+ · ${Fmt.dec(s.avgKmh)} km/h"
             val item = listItem(day.format(java.util.Date(s.startMs)).replaceFirstChar { it.uppercase() }, summary) {
                 startActivity(Intent(this, RideDetailActivity::class.java).putExtra("name", s.name))
             }
+            // Petite marque de source : Spoor, Strava, Komoot (toutes celles où figure la sortie).
+            item.addView(TextView(this).apply {
+                text = (listOfNotNull(e.title?.takeIf { e.remoteOnly }) + e.sources.map { it.label }).joinToString(" · ")
+                textSize = 12f
+                setTextColor(SPOOR_ORANGE)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
             val r = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
             val thumb = android.widget.ImageView(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
             r.addView(thumb, LinearLayout.LayoutParams(dp(96), dp(72)).apply { setMargins(0, 0, dp(12), 0) })
             r.add(item, 1f)
             r.setOnClickListener { item.performClick() }
-            list.add(r)
-            thumbs += s.name to thumb
+            rows.add(r)
+            thumbs += e to thumb
         }
         // Vignettes des traces, une par une en arrière-plan (gardées en cache ensuite).
         val w = dp(96); val h = dp(72)
         thread {
-            for ((n, v) in thumbs) {
+            for ((e, v) in thumbs) {
                 if (isDestroyed) break
-                val bmp = runCatching { RideTrack.thumbnail(this, n, w, h) }.getOrNull() ?: continue
+                val bmp = runCatching { thumbnail(e, w, h) }.getOrNull() ?: continue
                 main.post { if (!isDestroyed) v.setImageBitmap(bmp) }
             }
+        }
+    }
+
+    /** Vignette : GPX local, sinon tracé simplifié Strava, sinon tracé Komoot téléchargé une fois. */
+    private fun thumbnail(e: RemoteRides.Entry, w: Int, h: Int): android.graphics.Bitmap? {
+        val n = e.summary.name
+        return RideTrack.cachedThumbnail(this, n, w, h) {
+            Rides.file(this, n)?.let { RideTrack.load(it) }
+                ?: RemoteRides.polyline(this, n)?.let { p -> Strava.decodePolyline(p).let { (la, lo) -> if (la.size > 1) RideTrack.fromPoints(la, lo, null) else null } }
+                ?: if (n.startsWith("komoot-")) RideTrack.load(RemoteRides.download(this, e.summary, e.title)) else null
         }
     }
 
@@ -135,6 +204,8 @@ class RidesActivity : Activity() {
         add(text(label, 13f).apply { alpha = 0.7f })
     }
 }
+
+private const val PAGE = 30
 
 /** Mise en forme des chiffres des sorties. */
 object Fmt {

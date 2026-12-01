@@ -30,13 +30,17 @@ class RideDetailActivity : Activity() {
         root.add(text("Lecture…", 15f))
         setContentView(ScrollView(this).apply { addView(root) })
         thread {
-            val s = runCatching { Rides.list(this).firstOrNull { it.name == name } }.getOrNull()
-            main.post { if (!isDestroyed) render(s) }
+            val e = runCatching { RemoteRides.merged(this, Rides.list(this)).firstOrNull { it.summary.name == name } }.getOrNull()
+            main.post { if (!isDestroyed) render(e) }
         }
     }
 
-    private fun render(s: RideSummary?) {
+    private var entry: RemoteRides.Entry? = null
+
+    private fun render(e: RemoteRides.Entry?) {
         root.removeAllViews()
+        entry = e
+        val s = e?.summary
         if (s == null) {
             root.add(text("Sortie introuvable.", 15f))
             return
@@ -45,7 +49,8 @@ class RideDetailActivity : Activity() {
             .replaceFirstChar { it.uppercase() }
         root.add(trackBox)
         loadTrack(s.name)
-        root.add(section((s.bike ?: "SORTIE").uppercase(Locale.FRANCE)))
+        root.add(section((s.bike ?: e.title ?: "SORTIE").uppercase(Locale.FRANCE)))
+        root.add(text(e.sources.joinToString(" · ") { it.label }, 13f).apply { setTextColor(SPOOR_ORANGE) })
         val r1 = row()
         r1.add(big(Fmt.km(s.distanceM), "distance"), 1f)
         r1.add(big(Fmt.duration(s.movingS), "en mouvement"), 1f)
@@ -60,14 +65,20 @@ class RideDetailActivity : Activity() {
         else root.add(estLine)
         if (s.avgHr != null) line("Cardio", "${s.avgHr} bpm · ${s.maxHr} bpm")
         if (s.avgCad != null) line("Cadence", "${s.avgCad} rpm")
-        line("Vitesse max", "${Fmt.dec(s.maxKmh)} km/h")
+        if (s.maxKmh > 0) line("Vitesse max", "${Fmt.dec(s.maxKmh)} km/h")
         line("Temps total (pauses comprises)", Fmt.duration(s.totalS))
 
         root.add(section("ACTIONS"))
         val strava = Strava(this)
-        if (strava.connected) root.add(button("Envoyer à Strava") { sendToStrava(s, strava) })
+        if (strava.connected && !e.remoteOnly && RemoteRides.Source.STRAVA !in e.sources) root.add(button("Envoyer à Strava") { sendToStrava(s, strava) })
+        e.stravaId?.let { id -> root.add(button("Ouvrir dans Strava") { open("https://www.strava.com/activities/$id") }) }
+        e.komootId?.let { id -> root.add(button("Ouvrir dans Komoot") { open("https://www.komoot.com/tour/$id") }) }
         root.add(button("Partager le GPX") { share(s) })
-        root.add(button("Supprimer") { confirmDelete(s) })
+        root.add(button(if (e.remoteOnly) "Retirer de la liste" else "Supprimer") { confirmDelete(s) })
+    }
+
+    private fun open(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
     }
 
     private val trackBox by lazy { LinearLayout(this).apply { orientation = LinearLayout.VERTICAL } }
@@ -81,6 +92,19 @@ class RideDetailActivity : Activity() {
     /** Carte et profil d'altitude de la sortie, lus en arrière-plan. */
     private fun loadTrack(n: String) {
         thread {
+            // Sortie Strava/Komoot : tracé complet téléchargé à la première ouverture.
+            val e = entry
+            if (e != null && e.remoteOnly && Rides.file(this, n) == null) {
+                main.post { if (!isDestroyed) trackBox.addView(text("Téléchargement du tracé…", 14f)) }
+                val r = runCatching { RemoteRides.download(this, e.summary, e.title) }
+                main.post {
+                    if (isDestroyed) return@post
+                    trackBox.removeAllViews()
+                    r.exceptionOrNull()?.let { trackBox.addView(text("Tracé indisponible : ${it.message}", 14f)) }
+                }
+                if (r.isFailure) return@thread
+                RideTrack.dropThumbnail(this, n) // la vignette venait du tracé simplifié
+            }
             val t = TrackCache.get(this, n)
             main.post {
                 if (isDestroyed || t == null) return@post
@@ -162,6 +186,19 @@ class RideDetailActivity : Activity() {
     }
 
     private fun confirmDelete(s: RideSummary) {
+        if (entry?.remoteOnly == true) {
+            AlertDialog.Builder(this)
+                .setTitle("Retirer cette sortie de la liste ?")
+                .setMessage("Elle reste sur ${entry?.sources?.joinToString(" et ") { it.label }}.")
+                .setPositiveButton("Retirer") { _, _ ->
+                    RemoteRides.hide(this, s.name)
+                    RideTrack.dropThumbnail(this, s.name)
+                    finish()
+                }
+                .setNegativeButton("Annuler", null)
+                .show()
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("Supprimer cette sortie ?")
             .setMessage("Elle disparaît de la liste. La copie dans Téléchargements/Spoor est conservée.")

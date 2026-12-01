@@ -20,6 +20,7 @@
 | Radar Garmin Varia | Fait (flux V1 décodé d'après les notes libres bike-radar-docs) ; pas encore validé sur la route |
 | Lumière du Varia | Seulement sur les modèles qui l'exposent en Bluetooth (RearVue 820 d'après bike-radar-docs). Le RTL515 ne le fait pas (vérifié le 30/11/2026 : services 1800, 1801, 180a, 180f, 6a4e3200 seulement) : sa lumière n'est pilotable qu'en ANT+, le menu et les réglages lumière restent donc masqués |
 | Écran « Sorties » (liste, totaux, détail, sans carte) | Fait, pas encore validé |
+| Activités Strava et tours réalisés Komoot dans la liste des sorties, sans doublon | Fait, pas encore validé |
 | Navigation étape par étape et cartes hors ligne | En cours sur une branche séparée (voir plus bas) |
 
 ### Écran de sortie
@@ -66,7 +67,7 @@ Le capteur de proximité (en haut de l'écran) est lu par un service au premier 
 - **Pause automatique** sous 3 km/h pendant 5 s (désactivable) : moyennes et temps en mouvement hors pauses.
 - À la fin de la sortie, la trace est enregistrée en **GPX** dans `Téléchargements/Spoor/spoor-AAAA-MM-JJ-HHMM.gpx`, un point par seconde, avec puissance, cardio et cadence dans les extensions lues par Strava et Komoot.
 - Un **relevé batterie** est enregistré à côté (`…-batterie.csv`, une ligne toutes les 30 s : pourcentage, courant, tension, température, état de l'écran et du GPS), avec un résumé sur l'accueil (% par heure, autonomie estimée).
-- **Mes sorties** (accueil) : totaux de la semaine, du mois ou de l'année (distance, temps en mouvement, dénivelé), liste des sorties et détail de chacune (moyennes et maxima de puissance, cardio, cadence, vitesse max), avec envoi à Strava, partage du GPX et suppression de la liste (la copie dans Téléchargements est gardée). Chaque sortie est aussi gardée dans l'appli ; les GPX de `Téléchargements/Spoor` créés depuis l'installation sont repris. Pas de carte pour l'instant.
+- **Mes sorties** (accueil) : totaux de la semaine, du mois ou de l'année (distance, temps en mouvement, dénivelé), liste des sorties et détail de chacune (moyennes et maxima de puissance, cardio, cadence, vitesse max), avec envoi à Strava, partage du GPX et suppression de la liste (la copie dans Téléchargements est gardée). Chaque sortie est aussi gardée dans l'appli ; les GPX de `Téléchargements/Spoor` créés depuis l'installation sont repris. Les activités Strava et les tours réalisés Komoot (vélo seulement) apparaissent dans la même liste, avec leur source ; une sortie présente à plusieurs endroits (départ à 15 min près, distance à 10 % près) n'apparaît qu'une fois. La liste des sorties distantes est gardée sur le téléphone et seules les plus récentes sont demandées ; le tracé complet est téléchargé à l'ouverture. La liste s'affiche par 30. Lire les activités Strava demande l'autorisation `activity:read_all` : une connexion d'avant le build 44 doit être refaite.
 
 ### Météo
 

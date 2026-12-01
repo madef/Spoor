@@ -20,6 +20,7 @@
 | Garmin Varia radar | Built (V1 stream decoded after the open bike-radar-docs notes); not yet validated on the road |
 | Varia tail light control | Only on models that expose it over Bluetooth (RearVue 820 per bike-radar-docs). The RTL515 does not (checked 2026-11-30: services 1800, 1801, 180a, 180f, 6a4e3200 only): its light is ANT+ only, so the light menu and settings stay hidden |
 | Rides screen (list, totals, details, no map) | Built, not yet validated |
+| Strava activities and Komoot recorded tours in the rides list, without duplicates | Built, not yet validated |
 | Turn-by-turn navigation and offline maps | In progress on a separate branch (see below) |
 
 ### Ride screen
@@ -66,7 +67,7 @@ The proximity sensor (top of the screen) is read by a foreground service, also w
 - **Auto-pause** below 3 km/h for 5 s (can be turned off): averages and moving time exclude pauses.
 - At the end of a ride, the track is saved as **GPX** in `Downloads/Spoor/spoor-YYYY-MM-DD-HHMM.gpx`, one point per second, with power, heart rate and cadence in the extensions read by Strava and Komoot.
 - A **battery log** is saved next to it (`…-batterie.csv`, one line every 30 s: percentage, current, voltage, temperature, screen and GPS state), with a summary on the home screen (% per hour, estimated battery life).
-- **Mes sorties** (home screen): weekly, monthly or yearly totals (distance, moving time, elevation gain), a list of rides and details for each one (average and max power, heart rate, cadence, max speed), with Strava upload, GPX sharing and removal from the list (the copy in Downloads is kept). Each ride is also kept inside the app; GPX files in `Downloads/Spoor` created since the app was installed are picked up. No map yet.
+- **Mes sorties** (home screen): weekly, monthly or yearly totals (distance, moving time, elevation gain), a list of rides and details for each one (average and max power, heart rate, cadence, max speed), with Strava upload, GPX sharing and removal from the list (the copy in Downloads is kept). Each ride is also kept inside the app; GPX files in `Downloads/Spoor` created since the app was installed are picked up. Strava activities and Komoot recorded tours (cycling only) are shown in the same list, marked with their source; a ride found in several places (same start within 15 min, distance within 10 %) appears once. The list of remote rides is kept on the phone and only newer rides are requested; the full track is downloaded when a ride is opened. The list shows 30 rides at a time. Reading Strava activities needs the `activity:read_all` permission: connections made before build 44 must reconnect.
 
 ### Weather
 

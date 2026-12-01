@@ -82,6 +82,47 @@ class Komoot(context: Context) {
         return out
     }
 
+    class RecordedTour(val id: String, val name: String, val startMs: Long, val distanceM: Double, val movingS: Long, val totalS: Long, val gainM: Double)
+
+    /**
+     * Tours réalisés (vélo seulement), du plus récent au plus ancien. S'arrête dès qu'un tour
+     * de [known] est rencontré : les suivants sont déjà connus.
+     */
+    fun recordedTours(known: Set<String>): List<RecordedTour> {
+        val out = ArrayList<RecordedTour>()
+        var url: String? = "https://api.komoot.de/v007/users/$userId/tours/?type=tour_recorded&sort_field=date&sort_direction=desc&limit=100&page=0"
+        var pages = 0
+        loop@ while (url != null && pages++ < 100) {
+            val json = getJson(url)
+            val tours = json.optJSONObject("_embedded")?.optJSONArray("tours")
+            if (tours != null) for (i in 0 until tours.length()) {
+                val t = tours.getJSONObject(i)
+                if (t.optString("type", "tour_recorded") != "tour_recorded") continue
+                val id = t.get("id").toString()
+                if (id in known) break@loop
+                if (!isBike(t.optString("sport"))) continue
+                val start = runCatching { java.time.OffsetDateTime.parse(t.getString("date")).toInstant().toEpochMilli() }.getOrNull() ?: continue
+                out += RecordedTour(id, t.optString("name", "Tour Komoot"), start, t.optDouble("distance", 0.0),
+                    t.optLong("time_in_motion", t.optLong("duration")), t.optLong("duration"), t.optDouble("elevation_up", 0.0))
+            }
+            url = json.optJSONObject("_links")?.optJSONObject("next")?.optString("href")?.takeIf { it.startsWith("https://") }
+        }
+        return out
+    }
+
+    /** Tracé d'un tour réalisé, avec l'heure de chaque point quand Komoot la donne. */
+    fun recordedGpx(id: String, startMs: Long, name: String): String {
+        val items = getJson("https://api.komoot.de/v007/tours/$id/coordinates").optJSONArray("items")
+            ?: throw KomootError(0, "Komoot n'a pas renvoyé le tracé de ce tour.")
+        val pts = ArrayList<GpxPoint>(items.length())
+        for (i in 0 until items.length()) {
+            val p = items.getJSONObject(i)
+            pts += GpxPoint(p.getDouble("lat"), p.getDouble("lng"), if (p.has("alt")) p.getDouble("alt") else null,
+                if (p.has("t")) startMs + p.getLong("t") else null, null, null, null)
+        }
+        return GpxPoint.write(name, pts)
+    }
+
     class TourDetail(
         val id: String, val name: String, val sport: String, val date: String, val difficulty: String,
         val distanceM: Double, val durationS: Long, val upM: Double, val downM: Double,
@@ -215,6 +256,8 @@ class Komoot(context: Context) {
 
     companion object {
         private const val KEY_ALIAS = "spoor-komoot"
+
+        fun isBike(sport: String) = sport.contains("bike") || sport.contains("bicycle") || sport.startsWith("mtb") || sport.startsWith("e_mtb")
 
         fun gradeLabel(g: String) = when (g) { "easy" -> "facile"; "moderate" -> "moyen"; "difficult" -> "difficile"; else -> g }
 

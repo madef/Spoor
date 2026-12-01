@@ -68,7 +68,7 @@ class Strava(context: Context) {
         .appendQueryParameter("redirect_uri", redirect)
         .appendQueryParameter("response_type", "code")
         .appendQueryParameter("approval_prompt", "auto")
-        .appendQueryParameter("scope", "read,read_all,profile:read_all,activity:write")
+        .appendQueryParameter("scope", "read,read_all,profile:read_all,activity:read_all,activity:write")
         .build()
 
     fun disconnect() {
@@ -245,6 +245,66 @@ class Strava(context: Context) {
     private fun sportOf(r: JSONObject): String = when (r.optInt("type")) {
         2 -> "course"
         else -> when (r.optInt("sub_type")) { 1 -> "route"; 2 -> "VTT"; 3 -> "cyclo-cross"; 4 -> "trail"; 5 -> "gravel"; else -> "vélo" }
+    }
+
+    /** Une activité vélo de Strava (sortie faite), sans son tracé. */
+    class Activity(
+        val id: String, val name: String, val startMs: Long, val distanceM: Double, val movingS: Long, val totalS: Long,
+        val gainM: Double, val maxKmh: Double, val avgPower: Int?, val maxPower: Int?, val avgHr: Int?, val maxHr: Int?,
+        val avgCad: Int?, val polyline: String,
+    )
+
+    /**
+     * Activités vélo commencées après [afterS] (secondes epoch, 0 = toutes), par pages de 200.
+     * Demande l'autorisation activity:read_all : une connexion d'avant le build 44 doit être refaite.
+     */
+    fun activities(afterS: Long): List<Activity> {
+        val out = ArrayList<Activity>()
+        var page = 1
+        while (page <= 100) {
+            val arr = try {
+                getArray("https://www.strava.com/api/v3/athlete/activities?after=$afterS&per_page=200&page=$page")
+            } catch (e: IllegalStateException) {
+                if (e.message?.contains(" 401") == true || e.message?.contains(" 403") == true)
+                    throw IllegalStateException("Strava refuse la lecture des sorties : reconnecte Strava (Configuration → Strava) pour l'autoriser.")
+                throw e
+            }
+            for (i in 0 until arr.length()) {
+                val a = arr.getJSONObject(i)
+                val type = a.optString("sport_type").ifEmpty { a.optString("type") }
+                if (!type.contains("Ride") && type != "Velomobile" && type != "Handcycle") continue
+                val start = runCatching { java.time.Instant.parse(a.getString("start_date")).toEpochMilli() }.getOrNull() ?: continue
+                fun intOrNull(k: String) = if (a.has(k) && !a.isNull(k)) Math.round(a.getDouble(k)).toInt().takeIf { it > 0 } else null
+                out += Activity(
+                    a.optString("id_str").ifEmpty { a.optLong("id").toString() }, a.optString("name"), start,
+                    a.optDouble("distance", 0.0), a.optLong("moving_time"), a.optLong("elapsed_time"),
+                    a.optDouble("total_elevation_gain", 0.0), a.optDouble("max_speed", 0.0) * 3.6,
+                    if (a.optBoolean("device_watts", false)) intOrNull("average_watts") else null,
+                    if (a.optBoolean("device_watts", false)) intOrNull("max_watts") else null,
+                    intOrNull("average_heartrate"), intOrNull("max_heartrate"), intOrNull("average_cadence"),
+                    a.optJSONObject("map")?.optString("summary_polyline") ?: "",
+                )
+            }
+            if (arr.length() < 200) break
+            page++
+        }
+        return out
+    }
+
+    /** Tracé complet d'une activité (flux Strava), converti en GPX avec puissance, cardio et cadence. */
+    fun activityGpx(id: String, startMs: Long, name: String): String {
+        val json = getJson("https://www.strava.com/api/v3/activities/$id/streams?keys=latlng,altitude,time,heartrate,watts,cadence&key_by_type=true")
+        fun data(k: String) = json.optJSONObject(k)?.optJSONArray("data")
+        val ll = data("latlng") ?: throw IllegalStateException("Cette activité Strava n'a pas de tracé GPS.")
+        val time = data("time"); val alt = data("altitude"); val hr = data("heartrate"); val w = data("watts"); val cad = data("cadence")
+        val pts = ArrayList<GpxPoint>(ll.length())
+        for (i in 0 until ll.length()) {
+            val p = ll.optJSONArray(i) ?: continue
+            pts += GpxPoint(p.getDouble(0), p.getDouble(1), alt?.optDouble(i)?.takeIf { !it.isNaN() },
+                time?.let { startMs + it.optLong(i) * 1000 }, w?.optInt(i, -1)?.takeIf { it >= 0 },
+                hr?.optInt(i, 0)?.takeIf { it > 0 }, cad?.optInt(i, -1)?.takeIf { it >= 0 })
+        }
+        return GpxPoint.write(name, pts)
     }
 
     companion object {
