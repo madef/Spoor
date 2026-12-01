@@ -301,6 +301,7 @@ class RideActivity : Activity() {
             lastVolumeAt = 0
             if (lastVolumeZoom != 0) zoom(-lastVolumeZoom)
             lastVolumeZoom = 0
+            volumeLongPress = true // le relâché de cette touche ne doit pas bouger la sélection
             openMenu()
             return true
         }
@@ -346,7 +347,11 @@ class RideActivity : Activity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (quickMenu.isOpen && keyCode == KeyEvent.KEYCODE_VOLUME_UP) { if (event.repeatCount == 0) quickMenu.previous(); return true }
+        // Menu ouvert, volume haut : précédent au relâché, appui long : valider.
+        if (quickMenu.isOpen && keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            if (event.repeatCount == 0) { volumeLongPress = false; event.startTracking() }
+            return true
+        }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && event.repeatCount == 0 && volumeDouble()) return true
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && !view.eco && view.mapVisible()) {
             if (event.repeatCount == 0) lastVolumeZoom = if (zoom(-1)) -1 else 0
@@ -363,6 +368,11 @@ class RideActivity : Activity() {
     }
 
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && quickMenu.isOpen) {
+            volumeLongPress = true
+            quickMenu.validate()
+            return true
+        }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             volumeLongPress = true
             if (quickMenu.isOpen) quickMenu.validate() else openMenu()
@@ -386,7 +396,11 @@ class RideActivity : Activity() {
             else if (!volumeDouble() && !view.eco && view.mapVisible()) lastVolumeZoom = if (zoom(+1)) 1 else 0
             return true
         }
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && (quickMenu.isOpen || (!view.eco && view.mapVisible()))) return true
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && quickMenu.isOpen) {
+            if (!volumeLongPress) quickMenu.previous()
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && (volumeLongPress || (!view.eco && view.mapVisible()))) { volumeLongPress = false; return true }
         return super.onKeyUp(keyCode, event)
     }
 }
