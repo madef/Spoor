@@ -118,29 +118,33 @@ object RemoteRides {
         val o = read(context)
         if (!force && System.currentTimeMillis() - o.optLong("syncedAt") < SYNC_EVERY_MS) return false
         var changed = false
+        // « Actualiser » relit les 30 derniers jours ; la synchro automatique, les 7 derniers.
+        val lookback = (if (force) 30L else 7L) * 24 * 3600_000L
         val strava = Strava(context)
         if (strava.connected) runCatching {
             val old = remotes(o, Source.STRAVA)
-            val after = (old.maxOfOrNull { it.s.startMs } ?: 0L) / 1000
+            // Marge en arrière : une activité envoyée tard (Karoo, montre) peut commencer avant la dernière connue.
+            val after = old.maxOfOrNull { it.s.startMs }?.let { (it - lookback) / 1000 } ?: 0L
             val known = old.map { it.id }.toSet()
             val fresh = strava.activities(after).filter { it.id !in known }.map { a ->
                 Remote(Source.STRAVA, a.id, a.name, RideSummary(fileName(Source.STRAVA, a.id), a.startMs, a.distanceM, a.movingS,
                     a.totalS, a.gainM, a.maxKmh, a.avgPower, a.maxPower, a.avgHr, a.maxHr, a.avgCad, null), a.polyline)
             }
             if (fresh.isNotEmpty()) {
-                o.put("strava", JSONArray((fresh + old).map { it.toJson() }))
+                o.put("strava", JSONArray((fresh + old).sortedByDescending { it.s.startMs }.map { it.toJson() }))
                 changed = true
             }
         }.onFailure { errors += "Strava : ${it.message}" }
         val komoot = Komoot(context)
         if (komoot.connected) runCatching {
             val old = remotes(o, Source.KOMOOT)
-            val fresh = komoot.recordedTours(old.map { it.id }.toSet()).map { t ->
+            val until = old.maxOfOrNull { it.s.startMs }?.let { it - lookback } ?: 0L
+            val fresh = komoot.recordedTours(old.map { it.id }.toSet(), until).map { t ->
                 Remote(Source.KOMOOT, t.id, t.name, RideSummary(fileName(Source.KOMOOT, t.id), t.startMs, t.distanceM, t.movingS,
                     t.totalS, t.gainM, 0.0, null, null, null, null, null, null), "")
             }
             if (fresh.isNotEmpty()) {
-                o.put("komoot", JSONArray((fresh + old).map { it.toJson() }))
+                o.put("komoot", JSONArray((fresh + old).sortedByDescending { it.s.startMs }.map { it.toJson() }))
                 changed = true
             }
         }.onFailure { errors += "Komoot : ${it.message}" }

@@ -85,10 +85,12 @@ class Komoot(context: Context) {
     class RecordedTour(val id: String, val name: String, val startMs: Long, val distanceM: Double, val movingS: Long, val totalS: Long, val gainM: Double)
 
     /**
-     * Tours réalisés (vélo seulement), du plus récent au plus ancien. S'arrête dès qu'un tour
-     * de [known] est rencontré : les suivants sont déjà connus.
+     * Tours réalisés (vélo seulement) absents de [known], du plus récent au plus ancien.
+     * S'arrête aux tours commencés avant [untilMs] (0 = tout lire). Un tour envoyé tard peut
+     * avoir une date plus ancienne qu'un tour déjà connu : d'où une marge plutôt qu'un arrêt
+     * au premier tour connu.
      */
-    fun recordedTours(known: Set<String>): List<RecordedTour> {
+    fun recordedTours(known: Set<String>, untilMs: Long): List<RecordedTour> {
         val out = ArrayList<RecordedTour>()
         var url: String? = "https://api.komoot.de/v007/users/$userId/tours/?type=tour_recorded&sort_field=date&sort_direction=desc&limit=100&page=0"
         var pages = 0
@@ -99,9 +101,9 @@ class Komoot(context: Context) {
                 val t = tours.getJSONObject(i)
                 if (t.optString("type", "tour_recorded") != "tour_recorded") continue
                 val id = t.get("id").toString()
-                if (id in known) break@loop
-                if (!isBike(t.optString("sport"))) continue
                 val start = runCatching { java.time.OffsetDateTime.parse(t.getString("date")).toInstant().toEpochMilli() }.getOrNull() ?: continue
+                if (start < untilMs) break@loop
+                if (id in known || !isBike(t.optString("sport"))) continue
                 out += RecordedTour(id, t.optString("name", "Tour Komoot"), start, t.optDouble("distance", 0.0),
                     t.optLong("time_in_motion", t.optLong("duration")), t.optLong("duration"), t.optDouble("elevation_up", 0.0))
             }
