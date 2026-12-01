@@ -61,7 +61,7 @@ class Komoot(context: Context) {
         displayName = json.optJSONObject("user")?.let { it.optString("displayname").ifEmpty { it.optString("display_name") } } ?: ""
     }
 
-    class TourSummary(val id: String, val name: String, val distanceM: Double, val gainM: Double, val sport: String, val date: String, val changedAt: String)
+    class TourSummary(val id: String, val name: String, val distanceM: Double, val gainM: Double, val sport: String, val date: String, val changedAt: String, val durationS: Long = 0)
 
     /** Tours prévus du compte, du plus récent au plus ancien. */
     fun plannedTours(): List<TourSummary> {
@@ -75,7 +75,7 @@ class Komoot(context: Context) {
                 val t = tours.getJSONObject(i)
                 if (t.optString("type", "tour_planned") != "tour_planned") continue
                 out += TourSummary(t.get("id").toString(), t.optString("name", "Tour Komoot"), t.optDouble("distance", 0.0),
-                    t.optDouble("elevation_up", 0.0), t.optString("sport"), t.optString("date").take(10), t.optString("changed_at"))
+                    t.optDouble("elevation_up", 0.0), t.optString("sport"), t.optString("date").take(10), t.optString("changed_at"), t.optLong("duration"))
             }
             url = json.optJSONObject("_links")?.optJSONObject("next")?.optString("href")?.takeIf { it.startsWith("https://") }
         }

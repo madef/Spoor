@@ -22,29 +22,36 @@ private fun km(m: Double) = String.format(Locale.FRANCE, "%.1f km", m / 1000)
 fun routeSummary(e: Routes.Entry) =
     "${km(e.lengthM)}" + (if (e.gainM > 0) " · D+ ${e.gainM.toInt()} m" else "") + " · ${e.turns} virages · ${e.source}"
 
-/** Liste des itinéraires : import d'un GPX, import depuis Strava, choix de l'itinéraire à suivre. */
+/**
+ * Itinéraires : une seule liste (téléphone, tours prévus Komoot, itinéraires Strava, sans doublon),
+ * filtres par source et favoris, recherche et distance ; import d'un GPX ; choix de la sortie libre.
+ */
 class RoutesActivity : Activity() {
 
     private lateinit var routes: Routes
     private lateinit var list: LinearLayout
+    private lateinit var chips: LinearLayout
     private lateinit var status: TextView
     private val main = Handler(Looper.getMainLooper())
+    private var entries: List<RemoteRoutes.Entry> = emptyList()
+    private var filter = ListFilter()
+    private var source = "Tous"
+    private var shown = PAGE
+    private var syncing = false
+    private var syncErrors: List<String> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         routes = Routes(this)
         val root = column()
-        root.add(button("Importer un fichier GPX") {
+        val top = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+        top.add(text("Tes itinéraires du téléphone, de Komoot et de Strava, sans doublon.", 14f).apply { alpha = 0.7f }, 1f)
+        top.add(choiceButton("+ GPX", false) {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_GPX)
         })
-        root.add(button("Depuis mes itinéraires Strava") {
-            if (Strava(this).connected) startActivity(Intent(this, StravaRoutesActivity::class.java))
-            else {
-                Toast.makeText(this, "Connecte d'abord Strava", Toast.LENGTH_LONG).show()
-                startActivity(Intent(this, StravaActivity::class.java))
-            }
-        })
-        root.add(button("Depuis mes tours Komoot") { startActivity(Intent(this, KomootActivity::class.java)) })
+        root.add(top)
+        chips = root.add(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }) as LinearLayout
+        root.add(filterBar("Rechercher un nom, un lieu") { filter = it; shown = PAGE; render() })
         status = root.add(text("", 14f)) as TextView
         list = root.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
         setContentView(ScrollView(this).apply { addView(root) })
@@ -53,7 +60,7 @@ class RoutesActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        render()
+        load(force = false)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -61,23 +68,164 @@ class RoutesActivity : Activity() {
         handleShared(intent)
     }
 
+    /** Affiche tout de suite la liste gardée, puis relit Komoot et Strava. */
+    private fun load(force: Boolean) {
+        thread(name = "itineraires") {
+            val first = runCatching { RemoteRoutes.merged(this) }.getOrDefault(emptyList())
+            val connected = Komoot(this).connected || Strava(this).connected
+            main.post { if (!isDestroyed) { entries = first; syncing = connected; render() } }
+            if (!connected) return@thread
+            val errors = mutableListOf<String>()
+            runCatching { RemoteRoutes.sync(this, force, errors) }.onFailure { errors += it.message ?: "erreur" }
+            val again = runCatching { RemoteRoutes.merged(this) }.getOrNull()
+            main.post {
+                if (isDestroyed) return@post
+                syncing = false; syncErrors = errors
+                if (again != null) entries = again
+                render()
+            }
+        }
+    }
+
+    private fun renderChips() {
+        chips.removeAllViews()
+        val komootOn = Komoot(this).connected
+        val stravaOn = Strava(this).connected
+        val choices = listOfNotNull("Tous", "Favoris", RemoteRoutes.PHONE, if (komootOn) "Komoot" else null, if (stravaOn) "Strava" else null)
+        if (source !in choices) source = "Tous"
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (c in choices) bar.addView(choiceButton(if (c == "Favoris") "★ Favoris" else c, c == source) { source = c; shown = PAGE; render() },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, dp(6), 0) })
+        chips.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(bar) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+
+    private var visible: List<RemoteRoutes.Entry> = emptyList()
+    private lateinit var rows: LinearLayout
+    private lateinit var more: android.widget.Button
+
     private fun render() {
+        renderChips()
         list.removeAllViews()
         val active = routes.activeId
-        val entries = routes.list()
-        list.add(section("SUR LE TÉLÉPHONE"))
-        if (entries.isEmpty()) list.add(text("Aucun itinéraire pour l'instant.", 15f))
-        entries.sortedBy { it.name.lowercase() }.forEach { e ->
-            list.add(listItem(e.name + if (e.id == active) "  · suivi" else "", routeSummary(e)) {
-                startActivity(Intent(this, RouteActivity::class.java).putExtra(RouteActivity.EXTRA_ID, e.id))
-            })
+        visible = entries.filter { e ->
+            when (source) {
+                "Tous" -> true
+                "Favoris" -> e.favorite
+                else -> source in e.sources
+            } && filter.matches(e.distanceM, listOf(e.name, e.sport, Komoot.sportLabel(e.sport)) + e.sources)
         }
+        val title = listOf(if (source == "Tous") "ITINÉRAIRES" else source.uppercase(Locale.FRANCE), filter.label().ifEmpty { null })
+            .filterNotNull().joinToString(" · ")
+        list.add(section("$title · ${visible.size}" + if (visible.size != entries.size) " SUR ${entries.size}" else ""))
+        if (syncing) list.add(text("Lecture de Komoot et Strava…", 13f).apply { alpha = 0.6f })
+        for (e in syncErrors) list.add(text(e, 13f).apply { setTextColor(SPOOR_ORANGE) })
+        if (!Komoot(this).connected) list.add(link("Connecter Komoot") { startActivity(Intent(this, KomootActivity::class.java)) })
+        if (!Strava(this).connected) list.add(link("Connecter Strava") { startActivity(Intent(this, StravaActivity::class.java)) })
+        if (!syncing && (Komoot(this).connected || Strava(this).connected)) list.add(link("Actualiser Komoot et Strava") { syncErrors = emptyList(); load(force = true) })
+        if (visible.isEmpty()) list.add(text(if (entries.isEmpty()) "Aucun itinéraire pour l'instant." else "Aucun itinéraire ne correspond.", 15f).apply { alpha = 0.7f })
+        rows = column().apply { setPadding(0, 0, 0, 0) }
+        list.add(rows)
+        more = button("") { addRows(shown, minOf(visible.size, shown + PAGE)); shown = minOf(visible.size, shown + PAGE); updateMore() }
+        list.add(more)
+        addRows(0, minOf(visible.size, shown), active)
+        updateMore()
+
         list.add(section("SANS ITINÉRAIRE"))
         list.add(listItem("Sortie libre" + if (active == null) "  · choisi" else "", "Pas de navigation, écran habituel") {
             routes.activeId = null
             if (Navigator.active) Navigator.stop()
             render()
         })
+    }
+
+    private fun link(label: String, onClick: () -> Unit) = text(label, 14f).apply {
+        setTextColor(SPOOR_ORANGE)
+        setPadding(0, dp(6), 0, dp(6))
+        setOnClickListener { onClick() }
+    }
+
+    private fun updateMore() {
+        val left = visible.size - shown
+        more.visibility = if (left > 0) View.VISIBLE else View.GONE
+        more.text = "Afficher ${minOf(left, PAGE)} de plus ($left restants)"
+    }
+
+    private fun addRows(from: Int, to: Int, active: String? = routes.activeId) {
+        val thumbs = mutableListOf<Pair<RemoteRoutes.Entry, android.widget.ImageView>>()
+        for (e in visible.subList(from, to)) {
+            val summary = listOfNotNull(
+                km(e.distanceM),
+                if (e.gainM > 0) "${e.gainM.toInt()} m D+" else null,
+                if (e.durationS > 0) "≈ " + Fmt.duration(e.durationS) else null,
+                e.turns?.let { "$it virages" },
+            ).joinToString(" · ")
+            val name = (if (e.favorite) "★ " else "") + e.name + if (e.localId != null && e.localId == active) "  · suivi" else ""
+            val item = listItem(name, summary) { open(e) }
+            item.addView(TextView(this).apply {
+                text = (e.sources + listOfNotNull(Komoot.sportLabel(e.sport).ifEmpty { null }, e.date.takeIf { it.length == 10 }?.let { "${it.substring(8, 10)}/${it.substring(5, 7)}/${it.substring(0, 4)}" })).joinToString(" · ")
+                textSize = 12f
+                setTextColor(SPOOR_ORANGE)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            val r = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+            val thumb = android.widget.ImageView(this).apply { setBackgroundColor(Color.BLACK) }
+            r.addView(thumb, LinearLayout.LayoutParams(dp(96), dp(72)).apply { setMargins(0, 0, dp(12), 0) })
+            r.add(item, 1f)
+            r.setOnClickListener { item.performClick() }
+            val fav = View.OnLongClickListener {
+                val now = RemoteRoutes.toggleFavorite(this, e.key)
+                Toast.makeText(this, if (now) "Ajouté aux favoris" else "Retiré des favoris", Toast.LENGTH_SHORT).show()
+                load(force = false)
+                true
+            }
+            r.setOnLongClickListener(fav); item.setOnLongClickListener(fav)
+            rows.add(r)
+            thumbs += e to thumb
+        }
+        val w = dp(96); val h = dp(72)
+        thread(name = "vignettes-itineraires") {
+            for ((e, v) in thumbs) {
+                if (isDestroyed) break
+                val bmp = runCatching { thumbnail(e, w, h) }.getOrNull() ?: continue
+                main.post { if (!isDestroyed) v.setImageBitmap(bmp) }
+            }
+        }
+    }
+
+    /** Vignette : tracé du téléphone, sinon polyline Strava, sinon tracé Komoot (demandé une fois). */
+    private fun thumbnail(e: RemoteRoutes.Entry, w: Int, h: Int): android.graphics.Bitmap? {
+        e.localId?.let { id ->
+            return RideTrack.cachedThumbnail(this, "route-$id-${e.distanceM.toInt()}", w, h) {
+                routes.load(id)?.let { RideTrack.fromPoints(it.lat, it.lon, it.ele) }
+            }
+        }
+        e.stravaId?.let { id ->
+            if (e.polyline.isEmpty()) return null
+            return RideTrack.cachedThumbnail(this, "strava-$id-${e.polyline.hashCode().toUInt()}", w, h) {
+                Strava.decodePolyline(e.polyline).let { (la, lo) -> if (la.size >= 2) RideTrack.fromPoints(la, lo, null) else null }
+            }
+        }
+        e.komootId?.let { id ->
+            val k = Komoot(this)
+            val t = Komoot.TourSummary(id, e.name, e.distanceM, e.gainM, e.sport, e.date, e.changedAt)
+            return RideTrack.cachedThumbnail(this, "komoot-$id-${e.changedAt.filter { it.isLetterOrDigit() }}", w, h) {
+                GpxReader.parse(k.gpxFor(t)).let { RideTrack.fromPoints(it.lat, it.lon, it.ele) }
+            }
+        }
+        return null
+    }
+
+    private fun open(e: RemoteRoutes.Entry) {
+        when {
+            e.localId != null -> startActivity(Intent(this, RouteActivity::class.java).putExtra(RouteActivity.EXTRA_ID, e.localId))
+            e.komootId != null -> startActivity(Intent(this, TourPreviewActivity::class.java)
+                .putExtra(TourPreviewActivity.EXTRA_ID, e.komootId).putExtra(TourPreviewActivity.EXTRA_NAME, e.name))
+            e.stravaId != null -> startActivity(Intent(this, TourPreviewActivity::class.java)
+                .putExtra(TourPreviewActivity.EXTRA_ID, e.stravaId).putExtra(TourPreviewActivity.EXTRA_NAME, e.name)
+                .putExtra(TourPreviewActivity.EXTRA_SOURCE, TourPreviewActivity.SOURCE_STRAVA))
+        }
     }
 
     @Deprecated("API simple suffisante ici")
@@ -110,7 +258,7 @@ class RoutesActivity : Activity() {
             main.post {
                 result.onSuccess {
                     status.text = "Importé : ${it.name} (${routeSummary(it)})"
-                    render()
+                    load(force = false)
                     startActivity(Intent(this, RouteActivity::class.java).putExtra(RouteActivity.EXTRA_ID, it.id))
                 }
                 result.onFailure { status.text = "Import impossible : ${it.message}" }
@@ -120,6 +268,7 @@ class RoutesActivity : Activity() {
 
     companion object {
         private const val PICK_GPX = 7
+        private const val PAGE = 30
     }
 }
 
@@ -154,7 +303,7 @@ class RouteActivity : Activity() {
         profile.onSelect = { i -> map.selected = i; pointInfo.text = profile.track?.takeIf { i >= 0 }?.describe(i) ?: "" }
         root.addView(profile, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(90)).apply { topMargin = dp(10) })
         root.add(pointInfo)
-        root.add(text(routeSummary(entry), 15f))
+        val statsBox = root.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
         mapStatus = root.add(text("", 14f)) as TextView
 
         root.add(primaryButton("Suivre cet itinéraire") {
@@ -162,6 +311,13 @@ class RouteActivity : Activity() {
             if (Hub.serviceRunning) routes.load(id)?.let { Navigator.start(it) }
             Toast.makeText(this, "Itinéraire suivi : ${entry.name}", Toast.LENGTH_SHORT).show()
             finish()
+        })
+        val favKey = id
+        root.add(button(if (RemoteRoutes.isFavorite(this, favKey)) "★ Retirer des favoris" else "☆ Ajouter aux favoris") {}.apply {
+            setOnClickListener {
+                val now = RemoteRoutes.toggleFavorite(this@RouteActivity, favKey)
+                text = if (now) "★ Retirer des favoris" else "☆ Ajouter aux favoris"
+            }
         })
         root.add(button("Météo du parcours") {
             startActivity(Intent(this, WeatherActivity::class.java)
@@ -202,11 +358,70 @@ class RouteActivity : Activity() {
                 profile.track = track; profile.coloring = coloring
                 legendBox.addView(trackLegend(coloring, dark = false))
                 checkCoverage(route)
+                showStats(statsBox, entry, route)
                 turnsBox.add(text("Déduits de la forme du tracé (changement de direction de plus de 35°). Pas de noms de rue.", 13f).apply { alpha = 0.6f })
                 turnsBox.add(turnRow("0,0 km", "Départ"))
                 route.turns.forEach { turnsBox.add(turnRow(String.format(Locale.FRANCE, "%.1f km", it.atM / 1000), it.kind.label)) }
             }
         }
+    }
+
+    /** Gros chiffres (comme pour les sorties), parcours et revêtement (Komoot). */
+    private fun showStats(box: LinearLayout, entry: Routes.Entry, route: Route) {
+        val st = RouteStats.of(route)
+        val speed = Settings(this).weatherSpeedKmh.coerceAtLeast(5)
+        box.add(section(listOf(entry.source.uppercase(Locale.FRANCE), if (entry.reversed) "SENS INVERSE" else null).filterNotNull().joinToString(" · ")))
+        val r1 = row()
+        r1.add(big(km(route.lengthM), "distance"), 1f)
+        r1.add(big("≈ " + Fmt.duration((route.lengthM / 1000 / speed * 3600).toLong()), "durée à $speed km/h"), 1f)
+        box.add(r1)
+        val r2 = row()
+        r2.add(big("${route.gainM.toInt()} m", "dénivelé +"), 1f)
+        r2.add(big("${st.lossM.toInt()} m", "dénivelé −"), 1f)
+        box.add(r2)
+        box.add(section("PARCOURS"))
+        if (st.minEle != null && st.maxEle != null) line(box, "Altitude min · max", "${st.minEle.toInt()} m · ${st.maxEle.toInt()} m")
+        if (st.maxGrade > 0) line(box, "Pente max (sur 100 m)", "${Math.round(st.maxGrade)} %")
+        if (st.climbs > 0) line(box, "Montées de 3 % et plus", "${st.climbs} · ${km(st.climbM)}")
+        line(box, "Virages annoncés", "${entry.turns}")
+        line(box, "Boucle", if (st.endGapM < 300) "oui" else "non (arrivée à ${km(st.endGapM)} du départ)")
+        // Revêtement : seulement pour un tour Komoot, demandé à Komoot (pas dans le GPX).
+        val base = entry.id.removeSuffix("-inv")
+        if (base.startsWith("komoot-") && Komoot(this).connected) {
+            val surf = box.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
+            thread(name = "revetement") {
+                val parts = runCatching { Komoot(this).tour(base.removePrefix("komoot-")).surfaces }.getOrNull().orEmpty()
+                main.post {
+                    if (isDestroyed || parts.isEmpty()) return@post
+                    surf.add(section("REVÊTEMENT"))
+                    val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    val colors = intArrayOf(SPOOR_ORANGE, Color.rgb(0xA8, 0x5A, 0x14), Color.rgb(0x5A, 0x3A, 0x1A), Color.rgb(0x8A, 0x84, 0x7C), Color.rgb(0x3A, 0x36, 0x32))
+                    parts.forEachIndexed { i, (_, part) ->
+                        bar.addView(View(this).apply { setBackgroundColor(colors[i % colors.size]) },
+                            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, part.toFloat()))
+                    }
+                    surf.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(12)))
+                    surf.add(text(parts.joinToString(" · ") { (label, part) -> "$label ${Math.round(part * 100)} %" }, 13f).apply { alpha = 0.75f })
+                }
+            }
+        }
+    }
+
+    private fun big(value: String, label: String): LinearLayout = column().apply {
+        setPadding(0, 0, 0, 0)
+        add(TextView(context).apply {
+            text = value
+            textSize = 30f
+            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+        })
+        add(text(label, 13f).apply { alpha = 0.7f })
+    }
+
+    private fun line(box: LinearLayout, label: String, value: String) {
+        val r = row()
+        r.add(text(label, 15f), 1f)
+        r.add(text(value, 15f))
+        box.add(r)
     }
 
     private fun turnRow(at: String, what: String): View = row().apply {
@@ -234,6 +449,38 @@ class RouteActivity : Activity() {
 
     companion object {
         const val EXTRA_ID = "id"
+    }
+}
+
+/** Chiffres d'un tracé : D−, altitudes extrêmes, pente max sur 100 m, montées, écart arrivée-départ. */
+class RouteStats(val lossM: Double, val minEle: Double?, val maxEle: Double?, val maxGrade: Double, val climbs: Int, val climbM: Double, val endGapM: Double) {
+    companion object {
+        fun of(r: Route): RouteStats {
+            val e = r.ele
+            var loss = 0.0
+            var minE: Double? = null; var maxE: Double? = null
+            if (e != null && e.isNotEmpty()) {
+                var ref = e[0]
+                for (v in e) {
+                    if (v < ref - 3) { loss += ref - v; ref = v } else if (v > ref + 3) ref = v
+                    minE = minOf(minE ?: v, v); maxE = maxOf(maxE ?: v, v)
+                }
+            }
+            // Pentes tous les 25 m (sur ±50 m, donc environ 100 m) : max et montées continues de 3 % et plus sur 300 m au moins.
+            val g = r.gradeSamples
+            var maxG = 0.0
+            var climbs = 0; var climbM = 0.0; var run = 0
+            for (k in g.indices) {
+                maxG = maxOf(maxG, g[k].toDouble())
+                if (g[k] >= 3f) run++ else {
+                    if (run * Route.GRADE_STEP >= 300) { climbs++; climbM += run * Route.GRADE_STEP }
+                    run = 0
+                }
+            }
+            if (run * Route.GRADE_STEP >= 300) { climbs++; climbM += run * Route.GRADE_STEP }
+            val gap = if (r.size > 1) Geo.distance(r.lat.first(), r.lon.first(), r.lat.last(), r.lon.last()) else 0.0
+            return RouteStats(loss, minE, maxE, maxG, climbs, climbM, gap)
+        }
     }
 }
 

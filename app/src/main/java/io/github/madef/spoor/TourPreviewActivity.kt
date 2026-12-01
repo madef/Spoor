@@ -137,6 +137,12 @@ class TourPreviewActivity : Activity() {
         val known = routes.list().any { it.id == routeId }
         root.addView(primaryButton(if (known) "Mettre à jour et suivre" else "Importer et suivre") { import(routes, d, routeId, follow = true) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
+        root.add(button(if (RemoteRoutes.isFavorite(this, routeId)) "★ Retirer des favoris" else "☆ Ajouter aux favoris") {}.apply {
+            setOnClickListener {
+                val now = RemoteRoutes.toggleFavorite(this@TourPreviewActivity, routeId)
+                text = if (now) "★ Retirer des favoris" else "☆ Ajouter aux favoris"
+            }
+        })
         root.add(button("Météo du parcours") {
             startActivity(Intent(this, WeatherActivity::class.java)
                 .putExtra(WeatherActivity.EXTRA_KEY, key).putExtra(WeatherActivity.EXTRA_NAME, d.name)

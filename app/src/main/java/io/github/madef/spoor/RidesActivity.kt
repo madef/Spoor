@@ -29,6 +29,11 @@ class RidesActivity : Activity() {
     private var syncing = false
     private var syncErrors: List<String> = emptyList()
     private var period = Period.MONTH
+    private var filter = ListFilter()
+    private val dayFmt = SimpleDateFormat("EEEE d MMMM yyyy", Locale.FRANCE)
+
+    private fun matches(e: RemoteRides.Entry): Boolean = filter.matches(e.summary.distanceM,
+        listOf(e.title, e.summary.bike, dayFmt.format(java.util.Date(e.summary.startMs))) + e.sources.map { it.label })
     private lateinit var tabs: LinearLayout
     private lateinit var totals: LinearLayout
     private lateinit var list: LinearLayout
@@ -37,6 +42,19 @@ class RidesActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = column()
         tabs = root.add(row()) as LinearLayout
+        // Recherche et filtre de distance, repliés par défaut.
+        val filterBox = column().apply { setPadding(0, 0, 0, 0); visibility = android.view.View.GONE }
+        filterBox.add(filterBar("Rechercher un nom, un vélo, une date") { filter = it; shown = PAGE; render() })
+        root.add(text("Rechercher et filtrer", 14f).apply {
+            setTextColor(SPOOR_ORANGE)
+            setPadding(0, dp(8), 0, dp(4))
+            setOnClickListener {
+                val open = filterBox.visibility != android.view.View.VISIBLE
+                filterBox.visibility = if (open) android.view.View.VISIBLE else android.view.View.GONE
+                text = if (open) "Masquer la recherche" else "Rechercher et filtrer"
+            }
+        })
+        root.add(filterBox)
         totals = root.add(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }) as LinearLayout
         list = root.add(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }) as LinearLayout
         setContentView(ScrollView(this).apply { addView(root) })
@@ -167,8 +185,10 @@ class RidesActivity : Activity() {
         val sel = selected(bs)
         val cur = bs[sel]
         if (selStart !in cur.start until cur.end) selStart = cur.start
-        visible = rides.filter { it.summary.startMs >= cur.start && it.summary.startMs < cur.end }
-        val inPeriod = visible.map { it.summary }
+        val base = if (filter.active) rides.filter { matches(it) } else rides
+        val inPeriod = base.map { it.summary }.filter { it.startMs >= cur.start && it.startMs < cur.end }
+        // Avec un filtre, la liste couvre toutes les périodes ; sinon, la période choisie.
+        visible = if (filter.active) base else base.filter { it.summary.startMs >= cur.start && it.summary.startMs < cur.end }
 
         totals.removeAllViews()
         // ‹ › avancent d'une barre (et passent à l'année voisine au bout) ; l'année se choisit d'un appui.
@@ -185,7 +205,7 @@ class RidesActivity : Activity() {
         }, 1f)
         nav.add(choiceButton("›", false) { step(1) }.apply { isEnabled = canNext; alpha = if (canNext) 1f else 0.3f })
         totals.add(nav)
-        val km = bs.map { b -> rides.sumOf { if (it.summary.startMs >= b.start && it.summary.startMs < b.end) it.summary.distanceM else 0.0 } }
+        val km = bs.map { b -> base.sumOf { if (it.summary.startMs >= b.start && it.summary.startMs < b.end) it.summary.distanceM else 0.0 } }
         val now = System.currentTimeMillis()
         totals.addView(BarsView(this, km.toDoubleArray(), bs.map { it.label }, sel, bs.map { it.start > now }.toBooleanArray()) { i ->
             selStart = bs[i].start
@@ -202,7 +222,8 @@ class RidesActivity : Activity() {
         totals.add(text("${inPeriod.size} sortie${if (inPeriod.size > 1) "s" else ""}", 14f).apply { alpha = 0.7f })
 
         list.removeAllViews()
-        list.add(section("SORTIES ${periodName(cur)} · ${visible.size}"))
+        list.add(section(if (filter.active) "${filter.label().uppercase(Locale.FRANCE)} · ${visible.size} SORTIE${if (visible.size > 1) "S" else ""}"
+            else "SORTIES ${periodName(cur)} · ${visible.size}"))
         if (syncing) list.add(text("Recherche des nouvelles sorties Strava et Komoot…", 13f).apply { alpha = 0.6f })
         for (e in syncErrors) list.add(text(e, 13f).apply { setTextColor(SPOOR_ORANGE) })
         if (!syncing) list.add(text("Actualiser Strava et Komoot", 13f).apply {
@@ -215,7 +236,7 @@ class RidesActivity : Activity() {
             return
         }
         if (visible.isEmpty()) {
-            list.add(text("Aucune sortie sur cette période.", 15f).apply { alpha = 0.7f })
+            list.add(text(if (filter.active) "Aucune sortie ne correspond." else "Aucune sortie sur cette période.", 15f).apply { alpha = 0.7f })
             return
         }
         rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }

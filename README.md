@@ -21,6 +21,8 @@
 | Varia tail light control | Only on models that expose it over Bluetooth (RearVue 820 per bike-radar-docs). The RTL515 does not (checked 2026-11-30: services 1800, 1801, 180a, 180f, 6a4e3200 only): its light is ANT+ only, so the light menu and settings stay hidden |
 | Rides screen (list, totals, details, no map) | Built, not yet validated |
 | Strava activities and Komoot recorded tours in the rides list, without duplicates | Built, not yet validated |
+| Routes: one list (phone, Komoot planned tours, Strava routes, no duplicates), source and favourites filters, search and distance range; richer route details (loss, min/max altitude, max grade, climbs, loop, Komoot surfaces) | Built, not yet validated |
+| Rides: search and distance range | Built, not yet validated |
 | Rides: bar chart per week, month or year (tap a bar to pick the period, ‹ › move one bar and cross into the next year, tap the year to pick one), list filtered to that period | Built, not yet validated |
 | Turn-by-turn navigation and offline maps | In progress on a separate branch (see below) |
 
