@@ -36,9 +36,6 @@ class RideActivity : Activity() {
     // le second, s'il arrive vite, annule ce zoom et ouvre le menu.
     private var lastVolumeAt = 0L
     private var lastVolumeZoom = 0
-    // Menu ouvert : un appui volume déplace la sélection, un double appui la valide.
-    private var lastMenuKeyAt = 0L
-    private var lastMenuMove = 0
     // Double tape sur l'écran (tactile actif) : ouvre le menu rapide.
     private var lastTapAt = 0L
     private var lastTapX = 0f
@@ -172,7 +169,6 @@ class RideActivity : Activity() {
         if (view.eco) setEco(false)
         handler.removeCallbacks(backToEco)
         fullMenu.close()
-        lastMenuKeyAt = 0
         quickMenu.open()
     }
 
@@ -272,18 +268,8 @@ class RideActivity : Activity() {
         return view.mapSpanM != before
     }
 
-    /** Menu ouvert, appui court volume : déplace la sélection ; un second appui rapide l'annule et valide. */
+    /** Menu ouvert, appui court volume : déplace la sélection (l'appui long valide). */
     private fun menuKey(dir: Int) {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastMenuKeyAt < DOUBLE_VOLUME_MS) {
-            lastMenuKeyAt = 0
-            if (lastMenuMove > 0) quickMenu.previous() else if (lastMenuMove < 0) quickMenu.next()
-            lastMenuMove = 0
-            quickMenu.validate()
-            return
-        }
-        lastMenuKeyAt = now
-        lastMenuMove = dir
         if (dir > 0) quickMenu.next() else quickMenu.previous()
     }
 
