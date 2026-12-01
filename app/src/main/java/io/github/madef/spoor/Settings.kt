@@ -78,11 +78,6 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("fullscreen", true)
         set(v) = prefs.edit().putBoolean("fullscreen", v).apply()
 
-    /** Tactile verrouillé au démarrage et reverrouillé après 30 s sans toucher. */
-    var lockAtStart: Boolean
-        get() = prefs.getBoolean("lockAtStart", true)
-        set(v) = prefs.edit().putBoolean("lockAtStart", v).apply()
-
     /** Pendant une sortie, revenir à l'écran de sortie N secondes après l'avoir quitté (0 = jamais). */
     var returnToRideS: Long
         get() = prefs.getLong("returnToRideS", 30)

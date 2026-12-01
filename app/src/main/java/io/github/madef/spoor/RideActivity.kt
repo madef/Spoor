@@ -26,8 +26,9 @@ import android.widget.LinearLayout
  * Gestes du capteur de proximité :
  *  - passage simple : sort de l'éco ; sinon affiche ou masque la zone carte ;
  *  - double passage : passe en éco (écran noir puis éteint) ; en éco, réveille avec la carte ;
- *  - main posée : verrouille ou déverrouille le tactile.
- * Appui long volume bas : verrouille ou déverrouille aussi le tactile.
+ *  - main posée : ouvre le menu rapide.
+ * Appui long volume bas : ouvre aussi le menu rapide.
+ * Le tactile est actif par défaut ; le mode pluie (menu) le bloque jusqu'à ce qu'on le débloque dans le menu.
  */
 class RideActivity : Activity() {
 
@@ -60,13 +61,6 @@ class RideActivity : Activity() {
         }
     }
     private val backToEco = Runnable { setEco(true) }
-    private val autoLock = Runnable { if (!view.touchLocked) setLocked(true) }
-    private var downX = 0f
-    private var downY = 0f
-    private val longPressUnlock = Runnable {
-        vibrate()
-        setLocked(false)
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,7 +77,7 @@ class RideActivity : Activity() {
         root.addView(fullMenu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         root.addView(quickMenu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         setContentView(root)
-        setLocked(settings.lockAtStart)
+        setLocked(Hub.serviceRunning && rainLock)
         handleSimulate(intent)
         if (!Hub.serviceRunning) SpoorService.start(this)
         applyKeepScreenOn()
@@ -159,19 +153,16 @@ class RideActivity : Activity() {
         }
     }
 
-    /** Tactile verrouillé : seul un appui long déverrouille. Déverrouillé : la barre de boutons apparaît. */
+    /**
+     * Mode pluie : tactile bloqué (les gouttes ne déclenchent rien), seul le menu rapide
+     * (main posée ou appui long volume bas) le débloque. Sinon la barre de boutons apparaît.
+     */
     private fun setLocked(locked: Boolean) {
+        rainLock = locked
         view.touchLocked = locked
         controls.visibility = if (locked) View.GONE else View.VISIBLE
         view.bottomInset = if (locked) 0f else dp(72).toFloat()
-        handler.removeCallbacks(autoLock)
-        if (!locked) scheduleAutoLock()
-        Hub.log(if (locked) "Tactile verrouillé" else "Tactile déverrouillé")
-    }
-
-    private fun scheduleAutoLock() {
-        handler.removeCallbacks(autoLock)
-        if (settings.lockAtStart) handler.postDelayed(autoLock, AUTO_LOCK_MS)
+        Hub.log(if (locked) "Mode pluie : tactile bloqué" else "Tactile débloqué")
     }
 
     /** Menu rapide : ouvert par la main posée ou l'appui long volume bas, le tactile reste verrouillé. */
@@ -183,7 +174,8 @@ class RideActivity : Activity() {
     }
 
     private val quickActions = object : QuickMenuView.Actions {
-        override fun unlockTouch() = setLocked(false)
+        override fun touchLocked() = view.touchLocked
+        override fun setRain(on: Boolean) = setLocked(on)
         override fun chooseRoute(id: String?) {
             val routes = Routes(this@RideActivity)
             if (id == null) { Navigator.stop(); routes.activeId = null }
@@ -214,7 +206,7 @@ class RideActivity : Activity() {
             FullMenuView.Tile(R.drawable.ic_sensor, "Capteurs") { go(SensorsActivity::class.java) },
             FullMenuView.Tile(R.drawable.ic_gear, "Réglages") { go(SettingsActivity::class.java) },
             FullMenuView.Tile(R.drawable.ic_eye, "Éco", "Écran noir") { fullMenu.close(); setEco(true) },
-            FullMenuView.Tile(R.drawable.ic_hand, "Verrouiller", "Tactile bloqué") { fullMenu.close(); setLocked(true) },
+            FullMenuView.Tile(R.drawable.ic_rain, "Pluie", "Bloquer le tactile") { fullMenu.close(); setLocked(true) },
         )
         if (Navigator.active) t += FullMenuView.Tile(R.drawable.ic_nav_off, "Arrêter le guidage") {
             Navigator.stop(); Routes(this).activeId = null; fullMenu.close(); view.invalidate()
@@ -250,7 +242,7 @@ class RideActivity : Activity() {
             val b = button(label) { action() }.apply { setTextColor(color); setPadding(dp(4), 0, dp(4), 0) }
             bar.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         }
-        add("Verrouiller", amber) { setLocked(true) }
+        add("Pluie", amber) { setLocked(true) }
         add("Carte", amber) { setMap(!view.mapShown) }
         add("Éco", amber) { setEco(true) }
         add("Menu", amber) { openFullMenu() }
@@ -312,21 +304,8 @@ class RideActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (view.touchLocked) {
-            // Verrouillé : seul un appui long immobile d'un doigt déverrouille.
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = ev.x; downY = ev.y
-                    handler.postDelayed(longPressUnlock, UNLOCK_MS)
-                }
-                MotionEvent.ACTION_MOVE -> if (Math.hypot((ev.x - downX).toDouble(), (ev.y - downY).toDouble()) > dp(40)) {
-                    handler.removeCallbacks(longPressUnlock)
-                }
-                else -> handler.removeCallbacks(longPressUnlock)
-            }
-            return true
-        }
-        scheduleAutoLock()
+        // Mode pluie : aucune touche n'agit, on débloque par le menu rapide.
+        if (view.touchLocked) return true
         if (ev.actionMasked == MotionEvent.ACTION_UP && view.eco) {
             wakeFromEco(withMap = false)
             return true
@@ -366,15 +345,10 @@ class RideActivity : Activity() {
         return super.onKeyLongPress(keyCode, event)
     }
 
-    private fun vibrate() {
-        val vm = getSystemService(android.os.VibratorManager::class.java) ?: return
-        vm.defaultVibrator.vibrate(android.os.VibrationEffect.createOneShot(60, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
-    }
-
     companion object {
         const val EXTRA_SIMULATE = "simulate"
-        private const val UNLOCK_MS = 1500L
-        private const val AUTO_LOCK_MS = 30_000L
+        /** Mode pluie gardé si l'écran de sortie est recréé pendant la sortie. */
+        private var rainLock = false
         private val ZOOMS = doubleArrayOf(300.0, 600.0, 1200.0, 2500.0)
     }
 

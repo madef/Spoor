@@ -21,7 +21,8 @@ import android.view.View
 class QuickMenuView(context: Context, private val actions: Actions) : View(context) {
 
     interface Actions {
-        fun unlockTouch()
+        fun touchLocked(): Boolean
+        fun setRain(on: Boolean)
         fun chooseRoute(id: String?)
         fun endRide()
         fun fullMenu()
@@ -30,7 +31,7 @@ class QuickMenuView(context: Context, private val actions: Actions) : View(conte
 
     private enum class Page { MAIN, ROUTES, CONFIRM, LIGHT }
 
-    private class Item(val title: String, val sub: String? = null, val danger: Boolean = false, val routeId: String? = null, val action: () -> Unit)
+    private class Item(val title: String, val sub: String? = null, val danger: Boolean = false, val routeId: String? = null, val icon: Int? = null, val action: () -> Unit)
 
     private val main = Handler(Looper.getMainLooper())
     private val timeout = Runnable { close() }
@@ -93,10 +94,11 @@ class QuickMenuView(context: Context, private val actions: Actions) : View(conte
             light += Item("Mode de la lumière", if (Varia.isOn) Varia.desired.label else "Éteinte") { showLight() }
         }
         items = light + listOf(
-            Item("Réactiver le tactile", "Pour toucher l'écran") { close(); actions.unlockTouch() },
+            if (actions.touchLocked()) Item("Débloquer le tactile", "Fin du mode pluie", icon = R.drawable.ic_rain) { close(); actions.setRain(false) }
+            else Item("Mode pluie", "Bloque le tactile", icon = R.drawable.ic_rain) { close(); actions.setRain(true) },
             Item("Choisir un itinéraire", active?.name ?: "Aucun itinéraire suivi") { showRoutes() },
             Item("Terminer la sortie", "Enregistre la trace", danger = true) { showConfirm() },
-            Item("Menu complet", "Déverrouille le tactile") { close(); actions.fullMenu() },
+            Item("Menu complet", if (actions.touchLocked()) "Débloque le tactile" else "Au toucher") { close(); actions.fullMenu() },
             Item("Fermer") { close() },
         )
         focus = 0
@@ -206,10 +208,21 @@ class QuickMenuView(context: Context, private val actions: Actions) : View(conte
             title.color = if (on) col else amberDim
             title.textSize = dp(if (page == Page.ROUTES) 24f else 30f)
             val ty = r.top + (if (it.routeId != null && on) dp(36f) else (rowH / 2 + (if (it.sub != null) -dp(2f) else dp(10f))))
-            c.drawText(ellipsize(it.title, title, r.width() - dp(28f)), r.left + dp(16f), ty, title)
+            var tx = r.left + dp(16f)
+            if (it.icon != null) {
+                val s = dp(32f).toInt()
+                context.getDrawable(it.icon)?.mutate()?.let { dr ->
+                    dr.setTint(if (on) col else amberDim)
+                    val iy = (r.top + rowH / 2 - s / 2).toInt()
+                    dr.setBounds(tx.toInt(), iy, tx.toInt() + s, iy + s)
+                    dr.draw(c)
+                }
+                tx += s + dp(14f)
+            }
+            c.drawText(ellipsize(it.title, title, r.right - dp(12f) - tx), tx, ty, title)
             if (it.sub != null) {
                 sub.textSize = dp(14f)
-                c.drawText(ellipsize(it.sub, sub, r.width() - dp(28f)), r.left + dp(16f), ty + dp(20f), sub)
+                c.drawText(ellipsize(it.sub, sub, r.right - dp(12f) - tx), tx, ty + dp(20f), sub)
             }
             if (on && it.routeId != null) {
                 loaded[it.routeId]?.let { route ->

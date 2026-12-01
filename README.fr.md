@@ -12,7 +12,7 @@
 
 | Fonction | État |
 |---|---|
-| Gestes du capteur de proximité (passage simple, main posée), verrouillage du tactile | Testé sur téléphone |
+| Gestes du capteur de proximité (passage simple, main posée), verrouillage du tactile | Testé sur téléphone (mode pluie depuis le menu : pas encore testé) |
 | Écran de sortie, GPS, enregistrement GPX, champs configurables | Fait, premier essai dehors à venir |
 | Pause automatique, relevé batterie, vent et température, puissance estimée, baromètre | Fait, pas encore validé |
 | Connexion Komoot (liste des tours prévus, import en itinéraire), API non officielle | Fait, pas encore validé |
@@ -43,7 +43,7 @@ Le capteur de proximité (en haut de l'écran) est lu par un service au premier 
 | Main posée (≥ 1,2 s) | Menu de la sortie | Menu de la sortie |
 
 - Le téléphone vibre à chaque geste. Les durées se règlent dans **Réglages**. Lors du premier essai, le double passage apparaissait dans le journal sans effet perceptible ; son réglage peut encore changer.
-- **Verrouillage du tactile** : par défaut, l'écran ignore les touches au démarrage et se reverrouille après 30 s sans toucher. Un appui long de 1,5 s sur l'écran le déverrouille et fait apparaître une barre de boutons (Verrouiller, Carte, Éco, Menu). Les gestes système (accueil, notifications) restent actifs : une appli classique ne peut pas les bloquer.
+- **Mode pluie** : le tactile est actif par défaut, avec une barre de boutons (Pluie, Carte, Éco, Menu). Sous la pluie, l'entrée **Mode pluie** (icône pluie) du menu rapide, du menu complet ou de la barre bloque le tactile pour que les gouttes ne déclenchent rien ; **Débloquer le tactile** dans le menu rapide (main posée sur le capteur, ou appui long volume bas) y met fin. Les gestes système (accueil, notifications) restent actifs : une appli classique ne peut pas les bloquer.
 - **Appui long sur volume bas** : ouvre le menu de la sortie (terminer, champs de l'écran, réglages, capteurs, accueil sans arrêter la sortie).
 - Écran éteint, un geste rallume l'écran et affiche Spoor par-dessus le verrouillage (sur Android 14 et plus, autoriser les « notifications plein écran » dans **Réglages → Autorisations Android**).
 
