@@ -297,9 +297,9 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         labelPaint.textSize = dp(12f)
         labelPaint.letterSpacing = 0.04f
         val text = if (touchLocked) {
-            "MODE PLUIE : TACTILE BLOQUÉ  ·  MAIN POSÉE : MENU POUR DÉBLOQUER"
+            "MODE PLUIE : TACTILE BLOQUÉ  ·  MAIN POSÉE OU 2× VOLUME : MENU"
         } else {
-            "MAIN : 1× CARTE  2× ÉCO  POSÉE MENU"
+            "MAIN : 1× CARTE  2× ÉCO  POSÉE MENU  ·  2 TAPES OU 2× VOLUME : MENU"
         }
         labelPaint.textAlign = Paint.Align.CENTER
         val maxW = right - left

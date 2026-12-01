@@ -3,22 +3,18 @@ package io.github.madef.spoor
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 
 /**
  * Écran de sortie, noir et orange, une seule page.
@@ -40,7 +36,13 @@ class RideActivity : Activity() {
     // le second, s'il arrive vite, annule ce zoom et ouvre le menu.
     private var lastVolumeAt = 0L
     private var lastVolumeZoom = 0
-    private lateinit var controls: LinearLayout
+    // Menu ouvert : un appui volume déplace la sélection, un double appui la valide.
+    private var lastMenuKeyAt = 0L
+    private var lastMenuMove = 0
+    // Double tape sur l'écran (tactile actif) : ouvre le menu rapide.
+    private var lastTapAt = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
     private lateinit var quickMenu: QuickMenuView
     private lateinit var fullMenu: FullMenuView
 
@@ -72,10 +74,8 @@ class RideActivity : Activity() {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         view = RideView(this, settings)
-        controls = buildControls()
         val root = FrameLayout(this)
         root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        root.addView(controls, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(72), Gravity.BOTTOM))
         quickMenu = QuickMenuView(this, quickActions)
         fullMenu = FullMenuView(this)
         root.addView(fullMenu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -159,13 +159,11 @@ class RideActivity : Activity() {
 
     /**
      * Mode pluie : tactile bloqué (les gouttes ne déclenchent rien), seul le menu rapide
-     * (main posée ou appui long volume bas) le débloque. Sinon la barre de boutons apparaît.
+     * (main posée, double appui ou appui long volume) le débloque.
      */
     private fun setLocked(locked: Boolean) {
         rainLock = locked
         view.touchLocked = locked
-        controls.visibility = if (locked) View.GONE else View.VISIBLE
-        view.bottomInset = if (locked) 0f else dp(72).toFloat()
         Hub.log(if (locked) "Mode pluie : tactile bloqué" else "Tactile débloqué")
     }
 
@@ -174,6 +172,7 @@ class RideActivity : Activity() {
         if (view.eco) setEco(false)
         handler.removeCallbacks(backToEco)
         fullMenu.close()
+        lastMenuKeyAt = 0
         quickMenu.open()
     }
 
@@ -234,25 +233,6 @@ class RideActivity : Activity() {
         finish()
     }
 
-    private fun buildControls(): LinearLayout {
-        val amber = Color.rgb(0xFF, 0x8A, 0x1F)
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            setBackgroundColor(Color.BLACK)
-            visibility = View.GONE
-        }
-        fun add(label: String, color: Int, action: () -> Unit) {
-            val b = button(label) { action() }.apply { setTextColor(color); setPadding(dp(4), 0, dp(4), 0) }
-            bar.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-        }
-        add("Pluie", amber) { setLocked(true) }
-        add("Carte", amber) { setMap(!view.mapShown) }
-        add("Éco", amber) { setEco(true) }
-        add("Menu", amber) { openFullMenu() }
-        return bar
-    }
-
     private fun confirmEnd() {
         AlertDialog.Builder(this)
             .setTitle("Terminer la sortie ?")
@@ -289,6 +269,21 @@ class RideActivity : Activity() {
         val i = (ZOOMS.indexOfFirst { it >= view.mapSpanM - 1 }.takeIf { it >= 0 } ?: ZOOMS.size - 1) + dir
         view.mapSpanM = ZOOMS[i.coerceIn(0, ZOOMS.size - 1)]
         return view.mapSpanM != before
+    }
+
+    /** Menu ouvert, appui court volume : déplace la sélection ; un second appui rapide l'annule et valide. */
+    private fun menuKey(dir: Int) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastMenuKeyAt < DOUBLE_VOLUME_MS) {
+            lastMenuKeyAt = 0
+            if (lastMenuMove > 0) quickMenu.previous() else if (lastMenuMove < 0) quickMenu.next()
+            lastMenuMove = 0
+            quickMenu.validate()
+            return
+        }
+        lastMenuKeyAt = now
+        lastMenuMove = dir
+        if (dir > 0) quickMenu.next() else quickMenu.previous()
     }
 
     /**
@@ -331,9 +326,16 @@ class RideActivity : Activity() {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         // Mode pluie : aucune touche n'agit, on débloque par le menu rapide.
         if (view.touchLocked) return true
-        if (ev.actionMasked == MotionEvent.ACTION_UP && view.eco) {
-            wakeFromEco(withMap = false)
-            return true
+        if (!quickMenu.isOpen && !fullMenu.isOpen && ev.actionMasked == MotionEvent.ACTION_UP) {
+            val now = SystemClock.elapsedRealtime()
+            val near = Math.hypot((ev.x - lastTapX).toDouble(), (ev.y - lastTapY).toDouble()) < dp(80)
+            if (now - lastTapAt < DOUBLE_TAP_MS && near) {
+                lastTapAt = 0
+                openMenu()
+                return true
+            }
+            lastTapAt = now; lastTapX = ev.x; lastTapY = ev.y
+            if (view.eco) { wakeFromEco(withMap = false); return true }
         }
         return super.dispatchTouchEvent(ev)
     }
@@ -386,18 +388,20 @@ class RideActivity : Activity() {
         /** Mode pluie gardé si l'écran de sortie est recréé pendant la sortie. */
         private var rainLock = false
         private const val DOUBLE_VOLUME_MS = 400L
+        private const val DOUBLE_TAP_MS = 350L
         private val ZOOMS = doubleArrayOf(300.0, 600.0, 1200.0, 2500.0)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             if (volumeLongPress) return true
-            if (quickMenu.isOpen) quickMenu.next()
+            if (quickMenu.isOpen) menuKey(+1)
             else if (!volumeDouble() && !view.eco && view.mapVisible()) lastVolumeZoom = if (zoom(+1)) 1 else 0
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && quickMenu.isOpen) {
-            if (!volumeLongPress) quickMenu.previous()
+            if (!volumeLongPress) menuKey(-1)
+            volumeLongPress = false
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && (volumeLongPress || (!view.eco && view.mapVisible()))) { volumeLongPress = false; return true }

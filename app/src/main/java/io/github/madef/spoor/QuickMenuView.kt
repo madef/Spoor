@@ -236,7 +236,7 @@ class QuickMenuView(context: Context, private val actions: Actions) : View(conte
 
         sub.textSize = dp(13f); sub.textAlign = Paint.Align.CENTER
         val hint = if (page == Page.CONFIRM) "main posée : choisir · passage : changer"
-        else "main posée : valider · passage : suivant · double : fermer"
+        else "main posée ou 2× volume : valider · passage ou volume : suivant"
         c.drawText(hint, width / 2f, height - pad, sub)
         sub.textAlign = Paint.Align.LEFT
     }

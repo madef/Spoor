@@ -43,7 +43,7 @@ The proximity sensor (top of the screen) is read by a foreground service, also w
 | Hand held (≥ 1.2 s) | Ride menu | Ride menu |
 
 - The phone vibrates on each gesture. Durations are adjustable in **Réglages** (settings). On the first test the double pass showed up in the log but its effect was not noticeable; its timing may still change.
-- **Rain mode**: touch is active by default, with a button bar (Rain, Map, Eco, Menu). In rain, the **Rain mode** entry (rain icon) of the quick menu, the full menu or the button bar blocks touch so drops trigger nothing; **Unlock touch** in the quick menu (hand held on the sensor, or long press volume down) ends it. System gestures (home, notifications) stay active: a regular app cannot block them.
+- **Rain mode**: touch is active by default; a **double tap** on the screen opens the quick menu. In rain, the **Rain mode** entry (rain icon) of the quick menu or the full menu blocks touch so drops trigger nothing; **Unlock touch** in the quick menu (hand held on the sensor, or double press / long press on a volume key) ends it. System gestures (home, notifications) stay active: a regular app cannot block them.
 - **Volume down, long press**, or **double press on a volume key** (within 0.4 s, also in rain mode): opens the quick ride menu. A single press still zooms the map; on a double press the first zoom is cancelled. Not tested on a phone yet.
 - With the screen off, a gesture turns the screen on and shows Spoor over the lock screen (on Android 14+, allow "full screen notifications" in **Réglages → Autorisations Android**).
 
@@ -113,7 +113,7 @@ What it is trying out:
 - Offline maps downloaded per region or country (Mapsforge, OpenStreetMap data from download.mapsforge.org), in color on black: forests, meadows, water, drinking water and springs, tracks and paths drawn differently.
 - Slopes: the followed route changes color with the grade (orange under 4 %, then redder at 8 % and 12 %). Without a route, the roads around you show their slopes too, using elevation data (SRTM, about 3 MB per 1° tile) downloaded from **Cartes hors ligne**.
 - Automatic map: shown 200 m before a turn and on climbs over 3 % (configurable in **Réglages**); a pass of the hand pins it, another one hides it. The volume keys zoom while the map is visible.
-- Touch-free quick menu: hand held = open, then validate the framed button; pass = next; double pass = close (volume down: next, volume up: previous, long press on either: validate). It re-enables touch, picks a route (with a preview, nearest first), ends the ride or opens the full tile menu.
+- Touch-free quick menu: hand held = open, then validate the framed button; pass = next; double pass = close (volume down: next, volume up: previous, double press or long press on either: validate). It re-enables touch, picks a route (with a preview, nearest first), ends the ride or opens the full tile menu.
 - Screen profiles (replacing "Champs de l'écran"): tiles, order and visibility per profile, and four power modes (hidden; always, estimated without a sensor; always, sensor only; only when the sensor is sending).
 - A simulation mode (a virtual rider at 25 km/h) to check the announcements; simulated rides are not sent to Strava.
 
