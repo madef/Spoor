@@ -23,6 +23,7 @@ class QuickMenuView(context: Context, private val actions: Actions) : View(conte
     interface Actions {
         fun touchLocked(): Boolean
         fun setRain(on: Boolean)
+        fun eco()
         fun chooseRoute(id: String?)
         fun endRide()
         fun fullMenu()
@@ -96,6 +97,7 @@ class QuickMenuView(context: Context, private val actions: Actions) : View(conte
         items = light + listOf(
             if (actions.touchLocked()) Item("Débloquer le tactile", "Fin du mode pluie", icon = R.drawable.ic_rain) { close(); actions.setRain(false) }
             else Item("Mode pluie", "Bloque le tactile", icon = R.drawable.ic_rain) { close(); actions.setRain(true) },
+            Item("Éco", "Écran noir", icon = R.drawable.ic_eye) { close(); actions.eco() },
             Item("Choisir un itinéraire", active?.name ?: "Aucun itinéraire suivi") { showRoutes() },
             Item("Terminer la sortie", "Enregistre la trace", danger = true) { showConfirm() },
             Item("Menu complet", if (actions.touchLocked()) "Débloque le tactile" else "Au toucher") { close(); actions.fullMenu() },

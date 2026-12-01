@@ -179,6 +179,7 @@ class RideActivity : Activity() {
     private val quickActions = object : QuickMenuView.Actions {
         override fun touchLocked() = view.touchLocked
         override fun setRain(on: Boolean) = setLocked(on)
+        override fun eco() = setEco(true)
         override fun chooseRoute(id: String?) {
             val routes = Routes(this@RideActivity)
             if (id == null) { Navigator.stop(); routes.activeId = null }
