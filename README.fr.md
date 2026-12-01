@@ -21,7 +21,7 @@
 | Lumière du Varia | Seulement sur les modèles qui l'exposent en Bluetooth (RearVue 820 d'après bike-radar-docs). Le RTL515 ne le fait pas (vérifié le 30/11/2026 : services 1800, 1801, 180a, 180f, 6a4e3200 seulement) : sa lumière n'est pilotable qu'en ANT+, le menu et les réglages lumière restent donc masqués |
 | Écran « Sorties » (liste, totaux, détail, sans carte) | Fait, pas encore validé |
 | Activités Strava et tours réalisés Komoot dans la liste des sorties, sans doublon | Fait, pas encore validé |
-| Sorties : barres par semaine, mois ou année (appui = choix de la période, ‹ › = année), liste filtrée sur la période | Fait, pas encore validé |
+| Sorties : barres par semaine, mois ou année (appui = choix de la période, ‹ › = une barre de plus ou de moins en changeant d’année au bout, appui sur l’année = choix d’une année), liste filtrée sur la période | Fait, pas encore validé |
 | Navigation étape par étape et cartes hors ligne | En cours sur une branche séparée (voir plus bas) |
 
 ### Écran de sortie

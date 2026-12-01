@@ -171,14 +171,20 @@ class RidesActivity : Activity() {
         val inPeriod = visible.map { it.summary }
 
         totals.removeAllViews()
-        if (period != Period.YEAR) {
-            val nav = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
-            val thisYear = Calendar.getInstance(Locale.FRANCE).get(Calendar.YEAR)
-            nav.add(choiceButton("‹", false) { shiftYear(-1) })
-            nav.add(text(year.toString(), 18f, bold = true).apply { gravity = android.view.Gravity.CENTER }, 1f)
-            nav.add(choiceButton("›", false) { shiftYear(1) }.apply { isEnabled = year < thisYear; alpha = if (year < thisYear) 1f else 0.3f })
-            totals.add(nav)
-        }
+        // ‹ › avancent d'une barre (et passent à l'année voisine au bout) ; l'année se choisit d'un appui.
+        val nav = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+        val now0 = System.currentTimeMillis()
+        val canNext = if (sel < bs.lastIndex) bs[sel + 1].start <= now0 else period != Period.YEAR && year < Calendar.getInstance(Locale.FRANCE).get(Calendar.YEAR)
+        val canPrev = sel > 0 || period != Period.YEAR
+        nav.add(choiceButton("‹", false) { step(-1) }.apply { isEnabled = canPrev; alpha = if (canPrev) 1f else 0.3f })
+        val label = if (period == Period.YEAR) "Choisir une année" else year.toString()
+        nav.add(text("$label ▾", 18f, bold = true).apply {
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(12))
+            setOnClickListener { pickYear() }
+        }, 1f)
+        nav.add(choiceButton("›", false) { step(1) }.apply { isEnabled = canNext; alpha = if (canNext) 1f else 0.3f })
+        totals.add(nav)
         val km = bs.map { b -> rides.sumOf { if (it.summary.startMs >= b.start && it.summary.startMs < b.end) it.summary.distanceM else 0.0 } }
         val now = System.currentTimeMillis()
         totals.addView(BarsView(this, km.toDoubleArray(), bs.map { it.label }, sel, bs.map { it.start > now }.toBooleanArray()) { i ->
@@ -220,15 +226,47 @@ class RidesActivity : Activity() {
         updateMore()
     }
 
-    /** Change d'année en gardant le même mois (ou la même semaine). */
-    private fun shiftYear(d: Int) {
+    private fun thisYear() = Calendar.getInstance(Locale.FRANCE).get(Calendar.YEAR)
+
+    /** Barre précédente ou suivante ; au bout de l'année, passe à la dernière ou première barre de l'année voisine. */
+    private fun step(d: Int) {
         val bs = buckets()
-        val idx = selected(bs)
-        year += d
-        val nb = buckets()
-        selStart = nb[idx.coerceIn(0, nb.lastIndex)].start
+        val i = selected(bs) + d
+        when {
+            i in bs.indices -> {
+                selStart = bs[i].start
+                if (period == Period.YEAR) year = cal().apply { timeInMillis = selStart }.get(Calendar.YEAR)
+            }
+            period == Period.YEAR -> return
+            else -> {
+                year += d
+                val nb = buckets()
+                selStart = (if (d < 0) nb.last() else nb.first()).start
+            }
+        }
         shown = PAGE
         render()
+    }
+
+    /** Liste des années (de la première sortie à aujourd'hui) pour en choisir une. */
+    private fun pickYear() {
+        val now = thisYear()
+        val first = rides.minOfOrNull { it.summary.startMs }?.let { cal().apply { timeInMillis = it }.get(Calendar.YEAR) } ?: now
+        val years = (now downTo first).toList()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Année")
+            .setItems(years.map { it.toString() }.toTypedArray()) { _, w ->
+                val bs = buckets()
+                val idx = selected(bs)
+                year = years[w]
+                val nb = buckets()
+                // Même mois ou même semaine dans l'année choisie (sans dépasser aujourd'hui) ; en « Année », l'année elle-même.
+                selStart = if (period == Period.YEAR) cal().apply { set(year, 0, 1) }.timeInMillis
+                else nb[idx.coerceIn(0, nb.lastIndex)].start.coerceAtMost(System.currentTimeMillis())
+                shown = PAGE
+                render()
+            }
+            .show()
     }
 
     private lateinit var rows: LinearLayout
