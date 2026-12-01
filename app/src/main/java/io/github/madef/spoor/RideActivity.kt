@@ -36,6 +36,10 @@ class RideActivity : Activity() {
     private lateinit var view: RideView
     private val handler = Handler(Looper.getMainLooper())
     private var volumeLongPress = false
+    // Double appui volume : ouvre le menu rapide. Le premier appui agit tout de suite (zoom),
+    // le second, s'il arrive vite, annule ce zoom et ouvre le menu.
+    private var lastVolumeAt = 0L
+    private var lastVolumeZoom = 0
     private lateinit var controls: LinearLayout
     private lateinit var quickMenu: QuickMenuView
     private lateinit var fullMenu: FullMenuView
@@ -279,10 +283,30 @@ class RideActivity : Activity() {
         }
     }
 
-    /** Zoom par les boutons volume (carte visible) : 300 m, 600 m, 1,2 km, 2,5 km. */
-    private fun zoom(dir: Int) {
+    /** Zoom par les boutons volume (carte visible) : 300 m, 600 m, 1,2 km, 2,5 km. Vrai si l'échelle a changé. */
+    private fun zoom(dir: Int): Boolean {
+        val before = view.mapSpanM
         val i = (ZOOMS.indexOfFirst { it >= view.mapSpanM - 1 }.takeIf { it >= 0 } ?: ZOOMS.size - 1) + dir
         view.mapSpanM = ZOOMS[i.coerceIn(0, ZOOMS.size - 1)]
+        return view.mapSpanM != before
+    }
+
+    /**
+     * Appui court sur un bouton volume, menu fermé. Si le précédent date de moins de 400 ms,
+     * annule le zoom qu'il a fait, ouvre le menu rapide et rend vrai. Marche aussi en mode pluie et en éco.
+     */
+    private fun volumeDouble(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastVolumeAt < DOUBLE_VOLUME_MS) {
+            lastVolumeAt = 0
+            if (lastVolumeZoom != 0) zoom(-lastVolumeZoom)
+            lastVolumeZoom = 0
+            openMenu()
+            return true
+        }
+        lastVolumeAt = now
+        lastVolumeZoom = 0
+        return false
     }
 
     /** Éco : écran noir, puis la mise en veille d'Android éteint l'écran. */
@@ -323,8 +347,10 @@ class RideActivity : Activity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (quickMenu.isOpen && keyCode == KeyEvent.KEYCODE_VOLUME_UP) { if (event.repeatCount == 0) quickMenu.previous(); return true }
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && event.repeatCount == 0 && volumeDouble()) return true
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && !view.eco && view.mapVisible()) {
-            zoom(-1); return true
+            if (event.repeatCount == 0) lastVolumeZoom = if (zoom(-1)) -1 else 0
+            return true
         }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             if (event.repeatCount == 0) {
@@ -349,13 +375,15 @@ class RideActivity : Activity() {
         const val EXTRA_SIMULATE = "simulate"
         /** Mode pluie gardé si l'écran de sortie est recréé pendant la sortie. */
         private var rainLock = false
+        private const val DOUBLE_VOLUME_MS = 400L
         private val ZOOMS = doubleArrayOf(300.0, 600.0, 1200.0, 2500.0)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            if (!volumeLongPress && quickMenu.isOpen) quickMenu.next()
-            else if (!volumeLongPress && !view.eco && view.mapVisible()) zoom(+1)
+            if (volumeLongPress) return true
+            if (quickMenu.isOpen) quickMenu.next()
+            else if (!volumeDouble() && !view.eco && view.mapVisible()) lastVolumeZoom = if (zoom(+1)) 1 else 0
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && (quickMenu.isOpen || (!view.eco && view.mapVisible()))) return true

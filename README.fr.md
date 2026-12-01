@@ -44,7 +44,7 @@ Le capteur de proximité (en haut de l'écran) est lu par un service au premier 
 
 - Le téléphone vibre à chaque geste. Les durées se règlent dans **Réglages**. Lors du premier essai, le double passage apparaissait dans le journal sans effet perceptible ; son réglage peut encore changer.
 - **Mode pluie** : le tactile est actif par défaut, avec une barre de boutons (Pluie, Carte, Éco, Menu). Sous la pluie, l'entrée **Mode pluie** (icône pluie) du menu rapide, du menu complet ou de la barre bloque le tactile pour que les gouttes ne déclenchent rien ; **Débloquer le tactile** dans le menu rapide (main posée sur le capteur, ou appui long volume bas) y met fin. Les gestes système (accueil, notifications) restent actifs : une appli classique ne peut pas les bloquer.
-- **Appui long sur volume bas** : ouvre le menu de la sortie (terminer, champs de l'écran, réglages, capteurs, accueil sans arrêter la sortie).
+- **Appui long sur volume bas**, ou **double appui sur un bouton volume** (en moins de 0,4 s, aussi en mode pluie) : ouvre le menu rapide de la sortie. Un appui simple zoome toujours la carte ; sur un double appui, le premier zoom est annulé. Pas encore testé sur téléphone.
 - Écran éteint, un geste rallume l'écran et affiche Spoor par-dessus le verrouillage (sur Android 14 et plus, autoriser les « notifications plein écran » dans **Réglages → Autorisations Android**).
 
 ### Capteurs (Bluetooth LE uniquement, pas d'ANT+)
