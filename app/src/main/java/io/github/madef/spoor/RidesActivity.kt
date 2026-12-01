@@ -16,8 +16,8 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * Liste des sorties (Spoor, Strava, Komoot, sans doublon), avec les totaux de la semaine, du mois
- * ou de l'année. Affichée par paquets de 30 pour rester rapide avec des centaines de sorties.
+ * Sorties (Spoor, Strava, Komoot, sans doublon) : histogramme des km par semaine, mois ou année,
+ * un appui sur une barre choisit la période ; totaux et liste de cette période, par paquets de 30.
  */
 class RidesActivity : Activity() {
 
@@ -80,35 +80,114 @@ class RidesActivity : Activity() {
     private fun renderTabs() {
         tabs.removeAllViews()
         for (p in Period.entries) {
-            tabs.add(choiceButton(p.label, p == period) { period = p; renderTabs(); render() }, 1f)
+            tabs.add(choiceButton(p.label, p == period) {
+                // Depuis « Année » : l'année courante revient sur aujourd'hui, une autre sur son début.
+                if (period == Period.YEAR && year == Calendar.getInstance(Locale.FRANCE).get(Calendar.YEAR)) selStart = System.currentTimeMillis()
+                period = p; shown = PAGE; renderTabs(); render()
+            }, 1f)
         }
     }
 
-    /** Début de la période en cours (lundi pour la semaine). */
-    private fun periodStart(): Long {
-        val c = Calendar.getInstance(Locale.FRANCE)
-        c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
+    /** Une période du graphique : [start, end[ en ms, et son libellé sous la barre. */
+    private class Bucket(val start: Long, val end: Long, val label: String)
+
+    /** Année affichée par le graphique (semaines et mois), et début de la période choisie. */
+    private var year = Calendar.getInstance(Locale.FRANCE).get(Calendar.YEAR)
+    private var selStart = System.currentTimeMillis()
+
+    private fun cal(): Calendar = Calendar.getInstance(Locale.FRANCE).apply {
+        firstDayOfWeek = Calendar.MONDAY
+        minimalDaysInFirstWeek = 4 // semaines ISO
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }
+
+    private fun buckets(): List<Bucket> {
+        val out = ArrayList<Bucket>()
         when (period) {
-            Period.WEEK -> c.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
-            Period.MONTH -> c.set(Calendar.DAY_OF_MONTH, 1)
-            Period.YEAR -> c.set(Calendar.DAY_OF_YEAR, 1)
+            Period.MONTH -> {
+                val letters = "JFMAMJJASOND"
+                for (m in 0..11) {
+                    val c = cal(); c.set(year, m, 1)
+                    val start = c.timeInMillis
+                    c.add(Calendar.MONTH, 1)
+                    out += Bucket(start, c.timeInMillis, letters[m].toString())
+                }
+            }
+            Period.WEEK -> {
+                val c = cal()
+                c.setWeekDate(year, 1, Calendar.MONDAY)
+                var lastMonth = -1
+                while (c.weekYear == year) {
+                    val start = c.timeInMillis
+                    // Initiale du mois sous la première semaine qui y commence.
+                    val m = c.get(Calendar.MONTH)
+                    val label = if (m != lastMonth) "JFMAMJJASOND"[m].toString().also { lastMonth = m } else ""
+                    c.add(Calendar.DAY_OF_MONTH, 7)
+                    out += Bucket(start, c.timeInMillis, label)
+                }
+            }
+            Period.YEAR -> {
+                val now = Calendar.getInstance(Locale.FRANCE).get(Calendar.YEAR)
+                val first = rides.minOfOrNull { it.summary.startMs }?.let { cal().apply { timeInMillis = it }.get(Calendar.YEAR) } ?: now
+                for (y in maxOf(first, now - 15)..now) {
+                    val c = cal(); c.set(y, 0, 1)
+                    val start = c.timeInMillis
+                    c.add(Calendar.YEAR, 1)
+                    out += Bucket(start, c.timeInMillis, if (now - first > 6) "'" + (y % 100).toString().padStart(2, '0') else y.toString())
+                }
+            }
         }
-        return c.timeInMillis
+        return out
     }
 
-    private fun periodTitle(): String {
-        val now = java.util.Date()
-        return when (period) {
-            Period.WEEK -> "CETTE SEMAINE"
-            Period.MONTH -> SimpleDateFormat("MMMM yyyy", Locale.FRANCE).format(now).uppercase(Locale.FRANCE)
-            Period.YEAR -> SimpleDateFormat("yyyy", Locale.FRANCE).format(now)
-        }
+    /** Période choisie : celle qui contient selStart, sinon la plus proche. */
+    private fun selected(bs: List<Bucket>): Int {
+        val i = bs.indexOfFirst { selStart >= it.start && selStart < it.end }
+        if (i >= 0) return i
+        return if (bs.isNotEmpty() && selStart < bs.first().start) 0 else bs.lastIndex
     }
+
+    private fun periodTitle(b: Bucket): String = when (period) {
+        Period.WEEK -> "SEMAINE DU " + SimpleDateFormat("d MMM yyyy", Locale.FRANCE).format(java.util.Date(b.start)).uppercase(Locale.FRANCE)
+        Period.MONTH -> SimpleDateFormat("MMMM yyyy", Locale.FRANCE).format(java.util.Date(b.start)).uppercase(Locale.FRANCE)
+        Period.YEAR -> SimpleDateFormat("yyyy", Locale.FRANCE).format(java.util.Date(b.start))
+    }
+
+    private fun periodName(b: Bucket): String = when (period) {
+        Period.WEEK -> "DE LA SEMAINE"
+        Period.MONTH -> "DE " + SimpleDateFormat("MMMM", Locale.FRANCE).format(java.util.Date(b.start)).uppercase(Locale.FRANCE)
+        Period.YEAR -> "DE " + SimpleDateFormat("yyyy", Locale.FRANCE).format(java.util.Date(b.start))
+    }
+
+    /** Sorties de la période choisie, affichées dans la liste. */
+    private var visible: List<RemoteRides.Entry> = emptyList()
 
     private fun render() {
-        val inPeriod = rides.map { it.summary }.filter { it.startMs >= periodStart() }
+        val bs = buckets()
+        val sel = selected(bs)
+        val cur = bs[sel]
+        if (selStart !in cur.start until cur.end) selStart = cur.start
+        visible = rides.filter { it.summary.startMs >= cur.start && it.summary.startMs < cur.end }
+        val inPeriod = visible.map { it.summary }
+
         totals.removeAllViews()
-        totals.add(section(periodTitle()))
+        if (period != Period.YEAR) {
+            val nav = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+            val thisYear = Calendar.getInstance(Locale.FRANCE).get(Calendar.YEAR)
+            nav.add(choiceButton("‹", false) { shiftYear(-1) })
+            nav.add(text(year.toString(), 18f, bold = true).apply { gravity = android.view.Gravity.CENTER }, 1f)
+            nav.add(choiceButton("›", false) { shiftYear(1) }.apply { isEnabled = year < thisYear; alpha = if (year < thisYear) 1f else 0.3f })
+            totals.add(nav)
+        }
+        val km = bs.map { b -> rides.sumOf { if (it.summary.startMs >= b.start && it.summary.startMs < b.end) it.summary.distanceM else 0.0 } }
+        val now = System.currentTimeMillis()
+        totals.addView(BarsView(this, km.toDoubleArray(), bs.map { it.label }, sel, bs.map { it.start > now }.toBooleanArray()) { i ->
+            selStart = bs[i].start
+            if (period == Period.YEAR) year = cal().apply { timeInMillis = bs[i].start }.get(Calendar.YEAR)
+            shown = PAGE; render()
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(150)).apply { topMargin = dp(8) })
+
+        totals.add(section(periodTitle(cur)))
         val r = row()
         r.add(stat(Fmt.km(inPeriod.sumOf { it.distanceM }), "distance"), 1f)
         r.add(stat(Fmt.duration(inPeriod.sumOf { it.movingS }), "en mouvement"), 1f)
@@ -117,7 +196,7 @@ class RidesActivity : Activity() {
         totals.add(text("${inPeriod.size} sortie${if (inPeriod.size > 1) "s" else ""}", 14f).apply { alpha = 0.7f })
 
         list.removeAllViews()
-        list.add(section("TOUTES LES SORTIES · ${rides.size}"))
+        list.add(section("SORTIES ${periodName(cur)} · ${visible.size}"))
         if (syncing) list.add(text("Recherche des nouvelles sorties Strava et Komoot…", 13f).apply { alpha = 0.6f })
         for (e in syncErrors) list.add(text(e, 13f).apply { setTextColor(SPOOR_ORANGE) })
         if (!syncing) list.add(text("Actualiser Strava et Komoot", 13f).apply {
@@ -129,19 +208,34 @@ class RidesActivity : Activity() {
             list.add(text("Aucune sortie pour l'instant. Chaque sortie terminée apparaîtra ici.", 15f))
             return
         }
+        if (visible.isEmpty()) {
+            list.add(text("Aucune sortie sur cette période.", 15f).apply { alpha = 0.7f })
+            return
+        }
         rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         list.add(rows)
-        more = button("") { addRows(shown, minOf(rides.size, shown + PAGE)); shown = minOf(rides.size, shown + PAGE); updateMore() }
+        more = button("") { addRows(shown, minOf(visible.size, shown + PAGE)); shown = minOf(visible.size, shown + PAGE); updateMore() }
         list.add(more)
-        addRows(0, minOf(rides.size, shown))
+        addRows(0, minOf(visible.size, shown))
         updateMore()
+    }
+
+    /** Change d'année en gardant le même mois (ou la même semaine). */
+    private fun shiftYear(d: Int) {
+        val bs = buckets()
+        val idx = selected(bs)
+        year += d
+        val nb = buckets()
+        selStart = nb[idx.coerceIn(0, nb.lastIndex)].start
+        shown = PAGE
+        render()
     }
 
     private lateinit var rows: LinearLayout
     private lateinit var more: Button
 
     private fun updateMore() {
-        val left = rides.size - shown
+        val left = visible.size - shown
         more.visibility = if (left > 0) android.view.View.VISIBLE else android.view.View.GONE
         more.text = "Afficher ${minOf(left, PAGE)} de plus ($left restantes)"
     }
@@ -150,7 +244,7 @@ class RidesActivity : Activity() {
     private fun addRows(from: Int, to: Int) {
         val day = SimpleDateFormat("EEE d MMM yyyy · HH:mm", Locale.FRANCE)
         val thumbs = mutableListOf<Pair<RemoteRides.Entry, android.widget.ImageView>>()
-        for (e in rides.subList(from, to)) {
+        for (e in visible.subList(from, to)) {
             val s = e.summary
             val bike = s.bike?.let { "$it · " } ?: ""
             val summary = "$bike${Fmt.km(s.distanceM)} · ${Fmt.duration(s.movingS)} · ${Fmt.int(s.gainM)} m D+ · ${Fmt.dec(s.avgKmh)} km/h"
@@ -206,6 +300,62 @@ class RidesActivity : Activity() {
 }
 
 private const val PAGE = 30
+
+/** Histogramme des km par période ; un appui choisit la période. Les périodes à venir sont grisées. */
+private class BarsView(
+    context: android.content.Context, val values: DoubleArray, val labels: List<String>, val selected: Int,
+    val future: BooleanArray, val onPick: (Int) -> Unit,
+) : android.view.View(context) {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val dim = android.graphics.Color.rgb(0x5A, 0x3A, 0x1A)
+    private val muted = android.graphics.Color.rgb(0x9A, 0x95, 0x8F)
+    private val density = resources.displayMetrics.density
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val n = values.size
+        if (n == 0) return
+        val labelH = 18 * density
+        val valueH = 16 * density
+        val slot = width.toFloat() / n
+        val gap = if (slot > 12 * density) 4 * density else 1.5f * density
+        val max = values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+        val top = valueH
+        val h = height - labelH - top
+        paint.textAlign = android.graphics.Paint.Align.CENTER
+        for (i in 0 until n) {
+            val x0 = i * slot + gap / 2
+            val x1 = (i + 1) * slot - gap / 2
+            val bh = if (values[i] > 0) maxOf(3 * density, (values[i] / max * h).toFloat()) else 1 * density
+            paint.color = when { i == selected -> SPOOR_ORANGE; future[i] -> android.graphics.Color.rgb(0x26, 0x1A, 0x0E); else -> dim }
+            c.drawRoundRect(x0, top + h - bh, x1, top + h, 2 * density, 2 * density, paint)
+            if (labels[i].isNotEmpty()) {
+                paint.color = if (i == selected) SPOOR_ORANGE else muted
+                paint.textSize = 12 * density
+                c.drawText(labels[i], (x0 + x1) / 2, height - 4 * density, paint)
+            }
+        }
+        // Distance de la barre choisie, au-dessus d'elle.
+        if (selected in 0 until n && values[selected] > 0) {
+            paint.color = SPOOR_ORANGE
+            paint.textSize = 12 * density
+            val bh = maxOf(3 * density, (values[selected] / max * h).toFloat())
+            val cx = ((selected + 0.5f) * slot).coerceIn(20 * density, width - 20 * density)
+            c.drawText("${Math.round(values[selected] / 1000)} km", cx, top + h - bh - 4 * density, paint)
+        }
+    }
+
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        if (e.action == android.view.MotionEvent.ACTION_DOWN) return true
+        if (e.action == android.view.MotionEvent.ACTION_UP && values.isNotEmpty()) {
+            val i = (e.x / (width.toFloat() / values.size)).toInt().coerceIn(0, values.size - 1)
+            if (i != selected) onPick(i)
+            performClick()
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean { super.performClick(); return true }
+}
 
 /** Mise en forme des chiffres des sorties. */
 object Fmt {
