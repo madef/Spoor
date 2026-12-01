@@ -65,6 +65,7 @@ class MainActivity : Activity() {
             HomeTile(R.drawable.ic_tiles, { "Profils d'écran" }, { "Utilisé : " + settings.activeProfile.name }) { startActivity(Intent(this, ProfilesActivity::class.java)) },
             HomeTile(R.drawable.ic_sensor, { "Capteurs" }, { sensorsStatus() }) { startActivity(Intent(this, SensorsActivity::class.java)) },
             HomeTile(R.drawable.ic_bike, { "Vélos et cycliste" }, { settings.bikes.size.let { n -> if (n == 0) "Aucun vélo" else "$n vélo" + (if (n > 1) "s" else "") } }) { startActivity(Intent(this, BikesActivity::class.java)) },
+            HomeTile(R.drawable.ic_tab_heart, { "Profil sportif" }, { sportStatus() }) { startActivity(Intent(this, SportProfileActivity::class.java)) },
             HomeTile(R.drawable.ic_strava, { "Strava" }, { "Envoi des sorties" }) { startActivity(Intent(this, StravaActivity::class.java)) },
             HomeTile(R.drawable.ic_gear, { "Réglages" }, { "Écran, gestes, carte" }) { startActivity(Intent(this, SettingsActivity::class.java)) },
             HomeTile(R.drawable.ic_update, { "Mise à jour" }, { "Version ${versionName()}" }) { Updater.check(this, quiet = false) },
@@ -310,6 +311,12 @@ class MainActivity : Activity() {
         val l = r.list()
         val active = r.activeId?.let { id -> l.firstOrNull { it.id == id }?.name }
         return active?.let { "Suivi : $it" } ?: if (l.isEmpty()) "Aucun itinéraire" else "${l.size} itinéraire" + (if (l.size > 1) "s" else "")
+    }
+
+    private fun sportStatus(): String {
+        val ftp = SportProfile.current(this, SportProfile.FTP)
+        val hr = SportProfile.current(this, SportProfile.HR_MAX)
+        return listOf(ftp?.let { "FTP $it W" } ?: "FTP estimée", hr?.let { "FC max $it" } ?: "FC max estimée").joinToString(" · ")
     }
 
     private fun mapsStatus(): String {

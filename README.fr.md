@@ -24,6 +24,9 @@
 | Itinéraires : liste unique (téléphone, tours prévus Komoot, itinéraires Strava, sans doublon), filtres source et favoris, recherche et distance ; détail enrichi (D−, altitudes, pente max, montées, boucle, revêtement Komoot) | Fait, pas encore validé |
 | Sorties : recherche et filtre de distance | Fait, pas encore validé |
 | Sorties : barres par semaine, mois ou année (appui = choix de la période, ‹ › = une barre de plus ou de moins en changeant d’année au bout, appui sur l’année = choix d’une année), liste filtrée sur la période | Fait, pas encore validé |
+| Analyse d’une sortie en 5 grosses icônes : Général (faits marquants, vitesse, arrêts), Puissance (normalisée, intensité, charge, kJ, meilleurs efforts vs année, 7 zones, cadence), Cœur (5 zones, dérive), Relief (montées détectées, VAM), Météo ; curseur partagé avec la carte | Fait, pas encore validé |
+| Profil sportif : FTP et FC max définies (avec historique) et toujours estimées sur toutes les sorties, courbe d’évolution ; téléchargement des tracés Strava/Komoot manquants pour affiner | Fait, pas encore validé |
+| Météo d’une sortie (Open-Meteo : observée, aussi pour les anciennes sorties ; prévision relevée au départ) : vent face/côté/dos sur la carte, température, ressenti, rafales, pluie, coût du vent estimé | Fait, pas encore validé |
 | Navigation étape par étape et cartes hors ligne | En cours sur une branche séparée (voir plus bas) |
 
 ### Écran de sortie

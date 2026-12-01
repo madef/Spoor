@@ -135,6 +135,7 @@ class SpoorService : Service(), SensorEventListener {
         }
         handler.post(pauseTicker)
 
+        Wind.plannedFor = applicationContext to System.currentTimeMillis()
         gps = GpsTracker(this) { loc ->
             try { recorder.add(loc) } catch (_: Exception) {}
             Wind.onLocation(loc)

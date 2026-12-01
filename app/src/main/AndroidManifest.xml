@@ -194,6 +194,12 @@
             android:parentActivityName=".MainActivity" />
 
         <activity
+            android:name=".SportProfileActivity"
+            android:exported="false"
+            android:label="Profil sportif"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
             android:name=".RideDetailActivity"
             android:exported="false"
             android:label="Sortie"

@@ -40,6 +40,7 @@ object RouteWeather {
         val rain: Array<DoubleArray>,
         val windU: Array<DoubleArray>, // composantes du vecteur « d'où vient le vent », km/h
         val windV: Array<DoubleArray>,
+        val gust: Array<DoubleArray>? = null,
     ) {
         val firstS get() = timesS.first()
         val lastS get() = timesS.last()
@@ -55,6 +56,15 @@ object RouteWeather {
         }
 
         fun temp(k: Int, s: Long) = at(temp[k], s)
+        fun gust(k: Int, s: Long) = gust?.let { at(it[k], s) } ?: Double.NaN
+
+        /** Pour garder la météo d'une sortie dans un fichier. */
+        fun toJson(): JSONObject {
+            fun arr(a: Array<DoubleArray>) = JSONArray().apply { a.forEach { r -> put(JSONArray().apply { r.forEach { put(Math.round(it * 10) / 10.0) } }) } }
+            return JSONObject().put("samples", samples).put("times", JSONArray().apply { timesS.forEach { put(it) } })
+                .put("temp", arr(temp)).put("rain", arr(rain)).put("u", arr(windU)).put("v", arr(windV))
+                .apply { gust?.let { put("gust", arr(it)) } }
+        }
         fun rain(k: Int, s: Long) = at(rain[k], s)
 
         /** Vent (km/h) et direction d'où il vient (degrés). */
@@ -62,17 +72,32 @@ object RouteWeather {
             val u = at(windU[k], s); val v = at(windV[k], s)
             return sqrt(u * u + v * v) to (Math.toDegrees(atan2(u, v)) + 360) % 360
         }
+
+        companion object {
+            fun fromJson(o: JSONObject): Forecast {
+                fun arr(k: String) = o.getJSONArray(k).let { a -> Array(a.length()) { i -> a.getJSONArray(i).let { r -> DoubleArray(r.length()) { r.getDouble(it) } } } }
+                val t = o.getJSONArray("times")
+                return Forecast(o.getInt("samples"), LongArray(t.length()) { t.getLong(it) }, arr("temp"), arr("rain"), arr("u"), arr("v"),
+                    if (o.has("gust")) arr("gust") else null)
+            }
+        }
     }
 
     /** Prévision Open-Meteo pour le tracé (réseau : hors du fil principal). */
-    fun fetch(t: RideTrack): Forecast {
+    fun fetch(t: RideTrack): Forecast = fetch(t, "https://api.open-meteo.com/v1/forecast", "&forecast_days=7")
+
+    /**
+     * Météo horaire Open-Meteo aux points du tracé : [base] est l'adresse de l'API (prévision ou
+     * archive), [range] la période (« &forecast_days=7 » ou « &start_date=…&end_date=… »).
+     */
+    fun fetch(t: RideTrack, base: String, range: String): Forecast {
         val n = ((t.lengthM / 5000).toInt() + 1).coerceIn(2, 60)
         val idx = IntArray(n) { k -> indexAt(t, t.lengthM * k / (n - 1)) }
         val lats = idx.joinToString(",") { String.format(Locale.US, "%.3f", t.lat[it]) }
         val lons = idx.joinToString(",") { String.format(Locale.US, "%.3f", t.lon[it]) }
-        val url = URL("https://api.open-meteo.com/v1/forecast?latitude=$lats&longitude=$lons" +
-            "&hourly=temperature_2m,precipitation,wind_speed_10m,wind_direction_10m" +
-            "&wind_speed_unit=kmh&timeformat=unixtime&timezone=GMT&forecast_days=7")
+        val url = URL("$base?latitude=$lats&longitude=$lons" +
+            "&hourly=temperature_2m,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m" +
+            "&wind_speed_unit=kmh&timeformat=unixtime&timezone=GMT$range")
         val conn = url.openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 20_000
@@ -102,7 +127,8 @@ object RouteWeather {
         val wd = Array(n) { series(it, "wind_direction_10m") }
         val u = Array(n) { k -> DoubleArray(times.size) { ws[k][it] * sin(Math.toRadians(wd[k][it])) } }
         val v = Array(n) { k -> DoubleArray(times.size) { ws[k][it] * cos(Math.toRadians(wd[k][it])) } }
-        return Forecast(n, times, temp, rain, u, v)
+        val gust = runCatching { Array(n) { series(it, "wind_gusts_10m") } }.getOrNull()
+        return Forecast(n, times, temp, rain, u, v, gust)
     }
 
     private fun indexAt(t: RideTrack, m: Double): Int {
@@ -171,6 +197,16 @@ object RouteWeather {
         val totalS = t.lengthM / (avgKmh / 3.6)
         val scale = if (raw[n - 1] > 0) totalS / raw[n - 1] else 1.0
         val pass = LongArray(n) { departMs + (raw[it] * scale * 1000).toLong() }
+        return evaluate(t, f, pass, avgKmh, null)
+    }
+
+    /**
+     * Météo en chaque point pour des heures de passage données : prévues ([plan]) ou réelles
+     * (sortie enregistrée, avec sa vitesse [speedKmh] point par point pour le ressenti).
+     */
+    fun evaluate(t: RideTrack, f: Forecast, pass: LongArray, avgKmh: Double, speedKmh: DoubleArray?): Plan {
+        val n = t.size
+        val departMs = pass.first()
 
         // Cap lissé sur ±100 m.
         val heading = DoubleArray(n)
@@ -194,7 +230,7 @@ object RouteWeather {
             head[i] = speed * cos(Math.toRadians(from - heading[i]))
             temp[i] = f.temp(k, s)
             rain[i] = f.rain(k, s)
-            feel[i] = cyclistFeel(temp[i], avgKmh + head[i])
+            feel[i] = cyclistFeel(temp[i], (speedKmh?.get(i)?.takeIf { it > 2 } ?: avgKmh) + head[i])
         }
         return Plan(departMs, avgKmh, pass, heading, ws, wf, head, temp, feel, rain, beyond)
     }

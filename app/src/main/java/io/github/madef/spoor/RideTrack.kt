@@ -26,6 +26,8 @@ enum class TrackMode(val label: String) { SLOPE("Pente"), SPEED("Vitesse"), POWE
 class RideTrack(
     val lat: DoubleArray, val lon: DoubleArray, val ele: DoubleArray, val time: LongArray,
     val power: IntArray, val hr: IntArray,
+    /** Cadence (tr/min) ; −1 = pas de mesure à ce point. */
+    val cad: IntArray = IntArray(lat.size) { -1 },
 ) {
     val size get() = lat.size
     val cum = DoubleArray(size)
@@ -188,8 +190,8 @@ class RideTrack(
         fun load(f: File): RideTrack? = runCatching {
             val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
             val la = ArrayList<Double>(); val lo = ArrayList<Double>(); val el = ArrayList<Double>()
-            val ti = ArrayList<Long>(); val pw = ArrayList<Int>(); val hr = ArrayList<Int>()
-            var e = Double.NaN; var t = 0L; var p = -1; var h = 0
+            val ti = ArrayList<Long>(); val pw = ArrayList<Int>(); val hr = ArrayList<Int>(); val cd = ArrayList<Int>()
+            var e = Double.NaN; var t = 0L; var p = -1; var h = 0; var ca = -1
             var inPt = false; var tag = ""
             val parser = Xml.newPullParser()
             f.inputStream().buffered().use { input ->
@@ -203,7 +205,7 @@ class RideTrack(
                                 inPt = true
                                 la += parser.getAttributeValue(null, "lat")?.toDoubleOrNull() ?: 0.0
                                 lo += parser.getAttributeValue(null, "lon")?.toDoubleOrNull() ?: 0.0
-                                e = Double.NaN; t = 0L; p = -1; h = 0
+                                e = Double.NaN; t = 0L; p = -1; h = 0; ca = -1
                             }
                         }
                         XmlPullParser.TEXT -> if (inPt) {
@@ -213,19 +215,20 @@ class RideTrack(
                                 "time" -> t = runCatching { iso.parse(v)?.time }.getOrNull() ?: 0L
                                 "power" -> p = v.toIntOrNull() ?: -1
                                 "hr" -> h = v.toIntOrNull() ?: 0
+                                "cad", "cadence" -> ca = v.toIntOrNull() ?: -1
                             }
                         }
                         XmlPullParser.END_TAG -> {
                             if (parser.name.substringAfter(':') == "trkpt") {
                                 inPt = false
-                                el += e; ti += t; pw += p; hr += h
+                                el += e; ti += t; pw += p; hr += h; cd += ca
                             }
                             tag = ""
                         }
                     }
                 }
             }
-            RideTrack(la.toDoubleArray(), lo.toDoubleArray(), el.toDoubleArray(), ti.toLongArray(), pw.toIntArray(), hr.toIntArray())
+            RideTrack(la.toDoubleArray(), lo.toDoubleArray(), el.toDoubleArray(), ti.toLongArray(), pw.toIntArray(), hr.toIntArray(), cd.toIntArray())
         }.getOrNull()?.takeIf { it.size >= 2 }
 
         /**

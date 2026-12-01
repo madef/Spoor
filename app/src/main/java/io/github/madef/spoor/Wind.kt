@@ -26,7 +26,22 @@ object Wind {
     @Volatile private var fetching = false
     @Volatile var lastError: String? = null
 
+    /** Sortie qui attend sa prévision « au départ » : contexte et heure de départ. */
+    @Volatile var plannedFor: Pair<android.content.Context, Long>? = null
+    @Volatile private var plannedRetryAt = 0L
+
     fun onLocation(loc: Location) {
+        if (System.currentTimeMillis() >= plannedRetryAt) plannedFor?.let { (c, start) ->
+            plannedFor = null
+            thread(name = "spoor-prevu") {
+                try {
+                    RideWeather.savePlanned(c, RideWeather.fetchPlanned(loc.latitude, loc.longitude).put("startMs", start))
+                } catch (e: Exception) {
+                    Hub.log("Prévision du départ indisponible : ${e.message}")
+                    if (System.currentTimeMillis() - start < 30 * 60_000) { plannedRetryAt = System.currentTimeMillis() + 120_000; plannedFor = c to start }
+                }
+            }
+        }
         if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 1.5f) headingDeg = loc.bearing.toDouble()
         val now = SystemClock.elapsedRealtime()
         if (fetching || (fetchedAt != 0L && now - fetchedAt < 10 * 60_000)) return
