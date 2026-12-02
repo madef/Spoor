@@ -34,7 +34,7 @@
 - Une seule page, orange sur noir. Chaque donnée est une tuile de même taille ; vous choisissez lesquelles s'affichent et dans quel ordre (**Champs de l'écran**). Chaque champ peut être *toujours affiché*, *affiché si le capteur émet* ou *masqué*.
 - Champs : puissance (3 s et moyenne), vitesse (et moyenne), cadence (et moyenne), cardio (et moyenne), dénivelé positif, temps en mouvement (et durée totale), distance, heure, vent (sens par rapport à vous, réel et ressenti), température extérieure.
 - Barre d'état : précision GPS ou satellites, pause, capteurs, radar.
-- Bandeau radar vertical à droite quand un Varia est enregistré (le vélo en bas, 150 m en haut, une petite voiture par véhicule) : vert 3 s quand la route redevient libre, orange quand un véhicule approche, rouge quand il arrive plus vite que le seuil (30 km/h par défaut). Contour en pointillés si le radar est perdu.
+- Bandeau radar vertical à droite quand un Varia est enregistré (toi en haut, les véhicules arrivent du bas, à 150 m, une petite voiture vue de dessus par véhicule) : vert 3 s quand la route redevient libre, orange quand un véhicule approche, rouge quand il arrive plus vite que le seuil (30 km/h par défaut). Contour en pointillés si le radar est perdu.
 - Une zone carte s'affiche à la demande. Elle est vide dans cette version (« carte : bientôt »).
 - **Retour au premier plan** : si une autre appli recouvre l'écran de sortie pendant une sortie, Spoor revient au bout de 30 s (réglable, 0 = jamais), seulement écran allumé et déverrouillé, hors appel, et si aucun autre écran de Spoor n'est ouvert. Il faut autoriser « Afficher par-dessus les autres applis » (Réglages → Autorisations).
 - **Mode éco** : écran entièrement noir, puis Android éteint l'écran. Après un réveil, Spoor repasse en éco au bout de 10 s (réglable, 0 = jamais).
@@ -58,7 +58,7 @@ Le capteur de proximité (en haut de l'écran) est lu par un service au premier 
 ### Capteurs (Bluetooth LE uniquement, pas d'ANT+)
 
 - Écran **Capteurs** : recherche, ajout, retrait. Profils standard : puissance (0x1818 : puissance et cadence, ex. Favero Assioma), cardio (0x180D), vitesse et cadence (0x1816).
-- Radar Garmin Varia par son service propriétaire. Spoor demande d'abord l'appairage Bluetooth, que le radar exige. Bip à l'arrivée d'un véhicule, double bip s'il arrive vite, vibration au choix, et réveil de l'écran (éco ou éteint) pour un véhicule rapide. La lumière arrière se commande depuis le menu rapide (marche/arrêt, modes fixe et peloton ; clignotants seulement si activés dans les réglages) et est éteinte au départ de chaque sortie par défaut.
+- Radar Garmin Varia par son service propriétaire. Spoor demande d'abord l'appairage Bluetooth, que le radar exige. Bip sur le son des alarmes (entendu même téléphone en silencieux) à l'arrivée d'un véhicule, double bip s'il arrive vite, vibration au choix, et réveil de l'écran (éco ou éteint) pour un véhicule rapide. La lumière arrière se commande depuis le menu rapide (marche/arrêt, modes fixe et peloton ; clignotants seulement si activés dans les réglages) et est éteinte au départ de chaque sortie par défaut.
 - Sans capteur de puissance, Spoor affiche une **puissance estimée** à partir de la vitesse, de la pente, du vent, de la température, de l'altitude et du poids du cycliste et du vélo. C'est une estimation (±15 à 25 %).
 - Le baromètre du téléphone, s'il existe, donne une altitude plus stable pour la pente et le dénivelé.
 

@@ -331,8 +331,8 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         val r = RectF(x + dp(1f), top, x + w - dp(1f), bottom)
         val radius = w / 2
         if (state != RadarState.NONE) {
-            // Teinte légère qui monte depuis le vélo, pas de surface pleine.
-            bandFill.shader = android.graphics.LinearGradient(0f, bottom, 0f, top + (bottom - top) * 0.3f,
+            // Teinte légère qui descend depuis le cycliste (en haut), pas de surface pleine.
+            bandFill.shader = android.graphics.LinearGradient(0f, top, 0f, bottom - (bottom - top) * 0.3f,
                 Color.argb(70, Color.red(col), Color.green(col), Color.blue(col)), Color.TRANSPARENT,
                 android.graphics.Shader.TileMode.CLAMP)
             c.drawRoundRect(r, radius, radius, bandFill)
@@ -343,39 +343,59 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         c.drawRoundRect(r, radius, radius, bandPaint)
         bandPaint.pathEffect = null
 
-        // Le vélo, en bas.
         val cx = x + w / 2
-        val bikeY = bottom - dp(14f)
-        carPaint.color = amber
-        carPaint.strokeWidth = dp(2f)
-        c.drawCircle(cx, bikeY - dp(5f), dp(3f), carPaint)
-        c.drawLine(cx, bikeY - dp(2f), cx, bikeY + dp(8f), carPaint)
-        c.drawLine(cx - dp(4f), bikeY + dp(2f), cx + dp(4f), bikeY + dp(2f), carPaint)
-
         if (!Varia.connected) {
             labelPaint.textSize = dp(10f)
             labelPaint.textAlign = Paint.Align.CENTER
             labelPaint.color = amberDim
-            c.drawText("—", cx, top + dp(16f), labelPaint)
+            c.drawText("—", cx, bottom - dp(10f), labelPaint)
             labelPaint.textAlign = Paint.Align.LEFT
             return
         }
-        // Les véhicules : petite voiture vue de dessus, placée selon sa distance.
-        val zoneTop = top + dp(16f)
-        val zoneBottom = bikeY - dp(16f)
-        val cw = w * 0.52f
-        val ch = cw * 1.4f
+        // Le cycliste est en haut du bandeau ; les véhicules arrivent du bas (150 m) et montent vers lui.
+        val cw = w * 0.56f
+        val ch = cw * 1.75f
+        val zoneTop = top + dp(8f) + ch / 2
+        val zoneBottom = bottom - dp(8f) - ch / 2
         for (v in Varia.vehicles()) {
             val frac = v.distanceM.coerceIn(0, 150) / 150f
-            val y = zoneBottom - frac * (zoneBottom - zoneTop)
-            carPaint.color = if (v.fast) alert else amber
-            carPaint.strokeWidth = dp(2f)
-            val cr = RectF(cx - cw / 2, y - ch / 2, cx + cw / 2, y + ch / 2)
-            c.drawRoundRect(cr, cw * 0.3f, cw * 0.3f, carPaint)
-            carPaint.strokeWidth = dp(1.5f)
-            c.drawLine(cr.left + cw * 0.18f, cr.top + ch * 0.3f, cr.right - cw * 0.18f, cr.top + ch * 0.3f, carPaint)
-            c.drawLine(cr.left + cw * 0.18f, cr.bottom - ch * 0.25f, cr.right - cw * 0.18f, cr.bottom - ch * 0.25f, carPaint)
+            val y = zoneTop + frac * (zoneBottom - zoneTop)
+            drawCar(c, cx, y, cw, ch, if (v.fast) alert else amber)
         }
+    }
+
+    private val carPath = android.graphics.Path()
+
+    /** Petite voiture vue de dessus, l'avant vers le haut (vers le cycliste). */
+    private fun drawCar(c: Canvas, cx: Float, cy: Float, w: Float, h: Float, color: Int) {
+        val l = cx - w / 2; val t = cy - h / 2; val r = cx + w / 2; val b = cy + h / 2
+        carPaint.color = color
+        carPaint.strokeWidth = dp(1.8f)
+        carPaint.strokeJoin = Paint.Join.ROUND
+        // Carrosserie : avant arrondi, arrière plus droit.
+        carPath.reset()
+        carPath.moveTo(l + w * 0.12f, b)
+        carPath.lineTo(l, b - h * 0.12f)
+        carPath.lineTo(l, t + h * 0.28f)
+        carPath.quadTo(l, t, cx, t)
+        carPath.quadTo(r, t, r, t + h * 0.28f)
+        carPath.lineTo(r, b - h * 0.12f)
+        carPath.lineTo(r - w * 0.12f, b)
+        carPath.close()
+        c.drawPath(carPath, carPaint)
+        // Pare-brise et lunette arrière.
+        carPaint.strokeWidth = dp(1.4f)
+        carPath.reset()
+        carPath.moveTo(l + w * 0.16f, t + h * 0.40f)
+        carPath.quadTo(cx, t + h * 0.26f, r - w * 0.16f, t + h * 0.40f)
+        carPath.lineTo(r - w * 0.2f, t + h * 0.52f)
+        carPath.lineTo(l + w * 0.2f, t + h * 0.52f)
+        carPath.close()
+        c.drawPath(carPath, carPaint)
+        c.drawLine(l + w * 0.2f, b - h * 0.2f, r - w * 0.2f, b - h * 0.2f, carPaint)
+        // Rétroviseurs.
+        c.drawLine(l, t + h * 0.42f, l - w * 0.14f, t + h * 0.38f, carPaint)
+        c.drawLine(r, t + h * 0.42f, r + w * 0.14f, t + h * 0.38f, carPaint)
     }
 
     private fun fmt(v: Double?, decimals: Int): String =

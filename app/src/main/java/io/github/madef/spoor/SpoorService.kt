@@ -190,15 +190,19 @@ class SpoorService : Service(), SensorEventListener {
         }
     }
 
+    /** Bip sur le flux « alarme » : il sonne même téléphone en silencieux ou en vibreur. */
     private fun beep(n: Int) {
         try {
-            val t = tone ?: android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 90).also { tone = it }
+            val t = tone ?: android.media.ToneGenerator(android.media.AudioManager.STREAM_ALARM, 100).also { tone = it }
             val kind = when (n) {
                 1 -> android.media.ToneGenerator.TONE_PROP_BEEP
                 2 -> android.media.ToneGenerator.TONE_PROP_BEEP2
                 else -> android.media.ToneGenerator.TONE_SUP_ERROR
             }
             t.startTone(kind, if (n == 3) 400 else 200)
+            val am = getSystemService(android.media.AudioManager::class.java)
+            val vol = am?.getStreamVolume(android.media.AudioManager.STREAM_ALARM) ?: -1
+            Hub.log("RADAR : bip ×$n" + if (vol == 0) " (volume des alarmes à zéro : le monter dans les réglages Android)" else "")
         } catch (e: Exception) {
             Hub.log("Bip impossible : ${e.message}")
         }
