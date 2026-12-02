@@ -157,10 +157,6 @@ class RideDetailActivity : Activity() {
             if (s.maxKmh > 0) line("Vitesse max", "${Fmt.dec(s.maxKmh)} km/h")
             line("Temps total (pauses comprises)", Fmt.duration(s.totalS))
         } else if (a.hasTime) {
-            content.add(section("VITESSE · MAX ${Fmt.dec(a.maxKmh)} KM/H"))
-            content.add(chart(a.t.speed.let { v -> DoubleArray(v.size) { v[it] } }, a.avgKmh, 100) { i ->
-                "${Fmt.dec(a.t.speed[i])} km/h · ${kmAt(a.t, i)}"
-            })
             content.add(section("TEMPS ET ARRÊTS"))
             line("En mouvement · total", "${Fmt.duration(a.movingS.toLong())} · ${Fmt.duration(a.totalS)}")
             val longest = a.stops.maxByOrNull { it.durationS }
@@ -445,6 +441,7 @@ class RideDetailActivity : Activity() {
         if (::map.isInitialized) map.selected = i
         profiles.forEach { it.selected = i }
         charts.forEach { it.selected = i }
+        modeChart?.selected = i
         if (::pointInfo.isInitialized) track?.let { pointInfo.text = if (i >= 0) it.describe(i) else "" }
     }
 
@@ -532,6 +529,7 @@ class RideDetailActivity : Activity() {
             main.post {
                 if (isDestroyed) return@post
                 analysis = a; facts = f; ftpEstimated = ftpEst; hrMaxEstimated = hrEst
+                applyMode()
                 showTabs()
                 showContent()
             }
@@ -596,6 +594,46 @@ class RideDetailActivity : Activity() {
         generalTrack.addView(trackLegend(c, dark = false), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
         generalTrack.addView(profile, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(90)).apply { topMargin = dp(10) })
         generalTrack.addView(pointInfo)
+        modeChart(t, c)
+    }
+
+    private var modeChart: SeriesChart? = null
+
+    /** Courbe sous le profil : la donnée choisie au-dessus (pente, vitesse, puissance, cardio). */
+    private fun modeChart(t: RideTrack, c: RideTrack.Coloring) {
+        val a = analysis
+        val raw: DoubleArray = when (mode) {
+            TrackMode.SLOPE -> t.grade
+            TrackMode.SPEED -> t.speed
+            TrackMode.POWER, TrackMode.POWER_EST -> a?.powerSeries() ?: (if (mode == TrackMode.POWER) DoubleArray(t.size) { max(0, t.power[it]).toDouble() } else t.powerEst)
+            TrackMode.HEART -> a?.hrSeries() ?: DoubleArray(t.size) { t.hr[it].toDouble() }
+        }
+        val pos = raw.filter { it > 0 }
+        val unit = when (mode) { TrackMode.SLOPE -> "%"; TrackMode.SPEED -> "km/h"; TrackMode.HEART -> "bpm"; else -> "W" }
+        val fmt = { v: Double -> if (mode == TrackMode.SLOPE || mode == TrackMode.SPEED) Fmt.dec(v) else "${v.toInt()}" }
+        val title = when (mode) {
+            TrackMode.SLOPE -> "PENTE · MAX ${(raw.maxOrNull() ?: 0.0).toInt()} % · MIN ${(raw.minOrNull() ?: 0.0).toInt()} %"
+            else -> mode.label.uppercase(Locale.FRANCE) + (if (pos.isNotEmpty()) " · MOY. ${fmt(pos.average())} · MAX ${fmt(pos.max())} ${unit.uppercase(Locale.FRANCE)}" else "")
+        }
+        generalTrack.addView(section(title))
+        val ch = SeriesChart(this).apply {
+            track = t
+            values = raw
+            if (mode == TrackMode.SLOPE) {
+                minValue = (raw.minOrNull() ?: 0.0).coerceIn(-25.0, -2.0) * 1.1
+                maxValue = (raw.maxOrNull() ?: 0.0).coerceIn(2.0, 25.0) * 1.1
+                colors = IntArray(t.size) { i -> if (raw[i] < 0) android.graphics.Color.rgb(0x7A, 0x9C, 0xB0) else c.colors[i] }
+                showAltitude = false
+            } else {
+                avg = if (pos.isNotEmpty()) pos.average() else Double.NaN
+                colors = c.colors
+            }
+            format = { i -> "${fmt(raw[i])} $unit · ${kmAt(t, i)}" }
+            onSelect = { i -> cursor(i) }
+        }
+        modeChart = ch
+        generalTrack.addView(ch, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(120)))
+        generalTrack.addView(note(if (mode == TrackMode.SLOPE) "Pente en % au fil du parcours (montée au-dessus de la ligne, descente en dessous), mêmes couleurs que le tracé." else "Mêmes couleurs que le tracé, moyenne en pointillés, altitude en fond."))
     }
 
     private fun big(value: String, label: String): LinearLayout = column().apply {

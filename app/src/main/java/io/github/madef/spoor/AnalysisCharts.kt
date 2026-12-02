@@ -37,6 +37,10 @@ class SeriesChart(context: Context) : View(context) {
     var track: RideTrack? = null
     var values: DoubleArray? = null
     var maxValue = Double.NaN
+    /** Valeur du bas du graphique (négative pour la pente : l'aire part alors de zéro). */
+    var minValue = 0.0
+    /** Couleur de l'aire point par point (sinon orange). */
+    var colors: IntArray? = null
     var showAltitude = true
     var avg = Double.NaN
     var overlay: DoubleArray? = null
@@ -53,6 +57,8 @@ class SeriesChart(context: Context) : View(context) {
     private val d = resources.displayMetrics.density
     private val alt = Paint().apply { color = context.fg(0x30) }
     private val area = Paint().apply { color = Color.argb(0x8C, 0xFF, 0x8A, 0x1F) }
+    private val colorArea = Paint()
+    private val zero = Paint().apply { color = context.fg(0x80); strokeWidth = resources.displayMetrics.density }
     private val top = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SPOOR_ORANGE; style = Paint.Style.STROKE; strokeWidth = 1.5f * d }
     private val over = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SPOOR_ORANGE; style = Paint.Style.STROKE; strokeWidth = 2.5f * d }
     private val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.fg(0xC0); style = Paint.Style.STROKE; strokeWidth = d; pathEffect = DashPathEffect(floatArrayOf(4 * d, 4 * d), 0f) }
@@ -70,6 +76,10 @@ class SeriesChart(context: Context) : View(context) {
         val w = width; val h = height - bottomPad; val h0 = topPad
         val v = values
         val vmax = if (!maxValue.isNaN()) maxValue else (v?.maxOrNull() ?: 1.0) * 1.1
+        val vmin = min(minValue, vmax - 1)
+        val yv = { x: Double -> (h - (x.coerceIn(vmin, vmax) - vmin) / (vmax - vmin) * (h - h0)).toFloat() }
+        val y0 = yv(0.0)
+        val cols = colors
         val prof = t.profile
         val okAlt = prof.filter { !it.isNaN() }
         val aLo = okAlt.minOrNull() ?: 0.0
@@ -90,8 +100,9 @@ class SeriesChart(context: Context) : View(context) {
                 c.drawLine(x, y, x, h, underPaint)
             }
             if (v != null) {
-                val y = (h - min(1.0, max(0.0, v[j]) / vmax) * (h - h0)).toFloat()
-                c.drawLine(x, y, x, h, area)
+                val y = yv(v[j])
+                if (cols != null) colorArea.color = Color.argb(0xB0, Color.red(cols[j]), Color.green(cols[j]), Color.blue(cols[j]))
+                c.drawLine(x, y, x, if (vmin < 0) y0 else h, if (cols != null) colorArea else area)
                 if (!lastY.isNaN()) c.drawLine(lastX, lastY, x, y, top)
                 lastY = y
             }
@@ -103,9 +114,10 @@ class SeriesChart(context: Context) : View(context) {
             lastX = x
         }
         if (!avg.isNaN() && v != null) {
-            val y = (h - avg / vmax * (h - h0)).toFloat()
+            val y = yv(avg)
             c.drawLine(0f, y, w.toFloat(), y, dash)
         }
+        if (vmin < 0 && v != null) c.drawLine(0f, y0, w.toFloat(), y0, zero)
         // Graduations en km.
         val km = t.lengthM / 1000
         val step = listOf(1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0).firstOrNull { km / it <= 5 } ?: 200.0
