@@ -174,6 +174,7 @@ class RideDetailActivity : Activity() {
         if (strava.connected && !e.remoteOnly && RemoteRides.Source.STRAVA !in e.sources) content.add(button("Envoyer à Strava") { sendToStrava(s, strava) })
         e.stravaId?.let { id -> content.add(button("Ouvrir dans Strava") { open("https://www.strava.com/activities/$id") }) }
         e.komootId?.let { id -> content.add(button("Ouvrir dans Komoot") { open("https://www.komoot.com/tour/$id") }) }
+        if (!e.remoteOnly && Rides.file(this, s.name) != null) content.add(button("Modifier la sortie") { editRide(s) })
         content.add(button("Partager le GPX") { share(s) })
         content.add(button(if (e.remoteOnly) "Retirer de la liste" else "Supprimer") { confirmDelete(s) })
     }
@@ -196,6 +197,7 @@ class RideDetailActivity : Activity() {
             a.load?.let { "$it" to "charge" },
         )))
         if (a.powerEstimated) content.add(note("Pas de capteur de puissance : puissance estimée d'après la vitesse, la pente, le vent nul et ton poids (Vélos et cycliste)."))
+        else if (a.powerCoverage < 0.98) content.add(note("Capteur de puissance sur ${Math.round(a.powerCoverage * 100)} % du temps en mouvement : le reste est estimé (vitesse, pente, poids). Les meilleurs efforts ne comptent que les mesures."))
         content.add(note(ftpNote()))
 
         content.add(section("MEILLEURS EFFORTS"))
@@ -673,6 +675,33 @@ class RideDetailActivity : Activity() {
             .putExtra(Intent.EXTRA_STREAM, RidesProvider.uri(this, s.name))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(send, "Partager la sortie"))
+    }
+
+    /** Modifier la sortie : pour l'instant, le vélo (puissance estimée, titre, liste). */
+    private fun editRide(s: RideSummary) {
+        val bikes = Settings(this).bikes
+        if (bikes.isEmpty()) return toast("Aucun vélo : ajoute-en dans Configuration › Vélos")
+        val names = bikes.map { it.name }
+        var choice = names.indexOf(s.bike)
+        val onStrava = entry?.stravaId != null
+        AlertDialog.Builder(this)
+            .setTitle("Vélo de la sortie")
+            .setSingleChoiceItems(names.toTypedArray(), choice) { _, i -> choice = i }
+            .setPositiveButton("Enregistrer") { _, _ ->
+                val bike = names.getOrNull(choice) ?: return@setPositiveButton
+                if (bike == s.bike) return@setPositiveButton
+                thread {
+                    val ok = runCatching { Rides.setBike(this, s.name, bike) }.isSuccess
+                    TrackCache.forget(s.name)
+                    main.post {
+                        if (isDestroyed) return@post
+                        toast(if (!ok) "Modification impossible" else if (onStrava) "Vélo changé dans Spoor (pas sur Strava)" else "Vélo changé")
+                        recreate()
+                    }
+                }
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
     }
 
     private fun confirmDelete(s: RideSummary) {

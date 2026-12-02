@@ -78,7 +78,13 @@ object Hub {
         return sensorSeenAt.filterValues { now - it < 60_000 }.keys
     }
 
+    /** Capteurs connectés et abonnés (adresses), qu'ils émettent ou non. */
+    val sensorConnected: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     @Volatile var activeBikeName: String? = null
+
+    /** Vélo de la sortie en cours : fixé dès qu'un capteur d'un vélo émet, gardé jusqu'à la fin. */
+    @Volatile var rideBikeId: String? = null
 
     /** Altitude barométrique (m), si le téléphone a un baromètre. */
     @Volatile var baroAltitude: Double? = null
@@ -175,5 +181,6 @@ object Hub {
         sessionStart = SystemClock.elapsedRealtime()
         distanceM = 0.0; movingMs = 0; elevationGainM = 0.0
         paused = false
+        rideBikeId = null
     }
 }

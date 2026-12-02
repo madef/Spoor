@@ -8,6 +8,10 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
 import android.os.Handler
@@ -105,8 +109,13 @@ private class WheelCounter(private val wheelMm: () -> Int) {
 }
 
 /**
- * Connexion aux capteurs enregistrés. Une connexion GATT par capteur, reconnexion
- * automatique, abonnement à toutes les mesures reconnues trouvées sur le capteur.
+ * Connexion aux capteurs enregistrés. Une connexion GATT par capteur, abonnement à toutes les
+ * mesures reconnues trouvées sur le capteur.
+ *
+ * Un capteur absent (éteint au départ, endormi, hors de portée) est cherché par une recherche
+ * Bluetooth filtrée sur son adresse, qui tourne tant qu'il manque un capteur : dès qu'il émet,
+ * on s'y connecte avec l'appareil vu par la recherche. Une connexion directe par l'adresse seule
+ * échoue souvent après un redémarrage du Bluetooth (Android ne connaît plus le type d'adresse).
  */
 @SuppressLint("MissingPermission")
 class BleSensors(private val context: Context, private val settings: Settings) {
@@ -114,12 +123,69 @@ class BleSensors(private val context: Context, private val settings: Settings) {
     private val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
     private val connections = HashMap<String, Connection>()
 
+    // ---------- Recherche des capteurs absents ----------
+    private var scanning: Set<String> = emptySet()
+    private var lastScanStart = 0L
+    private var scanQueued = false
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val device = result.device ?: return
+            handler.post { connections[device.address]?.onFound(device) }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            Hub.log("Recherche des capteurs impossible (code $errorCode)")
+            handler.post {
+                scanning = emptySet()
+                handler.postDelayed({ updateScan() }, 10_000)
+            }
+        }
+    }
+
+    /** Lance, arrête ou relance la recherche selon les capteurs qui manquent. */
+    private fun updateScan() {
+        val missing = connections.values.filter { it.searching }.map { it.sensor.address }.toSet()
+        if (missing == scanning) return
+        val scanner = adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner
+        if (scanning.isNotEmpty()) {
+            runCatching { scanner?.stopScan(scanCallback) }
+            scanning = emptySet()
+        }
+        if (missing.isEmpty() || scanner == null) return
+        // Android bloque une appli qui lance plus de 5 recherches en 30 s.
+        val wait = lastScanStart + 7000 - SystemClock.elapsedRealtime()
+        if (wait > 0) {
+            if (!scanQueued) {
+                scanQueued = true
+                handler.postDelayed({ scanQueued = false; updateScan() }, wait)
+            }
+            return
+        }
+        val filters = missing.map { ScanFilter.Builder().setDeviceAddress(it).build() }
+        val mode = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
+        try {
+            scanner.startScan(filters, mode, scanCallback)
+            scanning = missing
+            lastScanStart = SystemClock.elapsedRealtime()
+        } catch (e: Exception) {
+            Hub.log("Recherche des capteurs impossible : ${e.message}")
+        }
+    }
+
+    private fun stopScan() {
+        if (scanning.isEmpty()) return
+        runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCallback) }
+        scanning = emptySet()
+    }
+
     /** Connecte les capteurs enregistrés, déconnecte ceux qui ont été retirés. */
     fun sync() {
         val wanted = settings.sensors.associateBy { it.address }
         (connections.keys - wanted.keys).forEach { address ->
             connections.remove(address)?.close()
             Hub.deviceStatus.remove(address)
+            Hub.sensorConnected.remove(address)
         }
         wanted.values.forEach { sensor ->
             if (!connections.containsKey(sensor.address)) {
@@ -128,20 +194,31 @@ class BleSensors(private val context: Context, private val settings: Settings) {
                 c.connect()
             }
         }
+        updateScan()
         Hub.notifyData()
     }
 
     fun closeAll() {
+        stopScan()
         connections.values.forEach { it.close() }
         connections.clear()
         Hub.deviceStatus.clear()
+        Hub.sensorConnected.clear()
         Hub.notifyData()
     }
 
     private inner class Connection(val sensor: SavedSensor) : BluetoothGattCallback() {
+        /** Propre à ce capteur : close() n'annule ainsi que ses propres tâches. */
+        private val handler = Handler(Looper.getMainLooper())
         private var gatt: BluetoothGatt? = null
         private var closed = false
         private var needsBond = false
+        /** Pas de connexion : le capteur est cherché par la recherche Bluetooth. */
+        var searching = false
+            private set
+        private var connected = false
+        private var connectingSince = 0L
+        private var everConnected = false
         private var hasRadar = false
         private var lastVehicles = 0
         /** Opérations GATT en file : Android n'en accepte qu'une à la fois. */
@@ -181,16 +258,59 @@ class BleSensors(private val context: Context, private val settings: Settings) {
                     handler.postDelayed({ connect() }, 3000)
                     return
                 }
-                setStatus(if (device.bondState == BluetoothDevice.BOND_BONDED) "connexion (appairé)…" else "connexion…")
-                gatt = device.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE)
+                open(device, fromScan = false)
             } catch (e: Exception) {
                 setStatus("erreur : ${e.message}")
                 handler.postDelayed({ connect() }, 5000)
             }
         }
 
+        private fun open(device: BluetoothDevice, fromScan: Boolean) {
+            // Connexion directe : la recherche continue en parallèle et la remplace si elle trouve le capteur.
+            searching = !fromScan
+            setStatus(if (device.bondState == BluetoothDevice.BOND_BONDED) "connexion (appairé)…" else "connexion…")
+            connectingSince = SystemClock.elapsedRealtime()
+            gatt = device.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE)
+            if (gatt == null) search() else updateScan()
+        }
+
+        /** Plus de connexion : on cherche le capteur, et on retente aussi l'adresse seule toutes les 30 s. */
+        private fun search() {
+            if (closed) return
+            searching = true
+            setStatus("recherche… (allume le capteur ou pédale pour le réveiller)")
+            handler.removeCallbacks(retryDirect)
+            handler.postDelayed(retryDirect, 30_000)
+            updateScan()
+        }
+
+        private val retryDirect = Runnable { if (searching && !closed) connect() }
+
+        /** Vu par la recherche : connexion avec l'appareil trouvé (son type d'adresse est connu). */
+        fun onFound(device: BluetoothDevice) {
+            if (closed || connected) return
+            val g = gatt
+            if (g != null) {
+                // Connexion directe en cours depuis plus de 3 s : sans doute vaine, on la remplace.
+                if (SystemClock.elapsedRealtime() - connectingSince < 3000) return
+                runCatching { g.disconnect(); g.close() }
+                gatt = null
+            }
+            handler.removeCallbacks(retryDirect)
+            Hub.log("${sensor.name} : trouvé par la recherche, connexion")
+            if ((needsBond || sensor.kind == Kinds.RADAR) && device.bondState == BluetoothDevice.BOND_NONE) {
+                searching = false
+                updateScan()
+                connect()
+                return
+            }
+            open(device, fromScan = true)
+        }
+
         fun close() {
             closed = true
+            searching = false
+            connected = false
             handler.removeCallbacksAndMessages(null)
             try {
                 gatt?.disconnect()
@@ -201,13 +321,24 @@ class BleSensors(private val context: Context, private val settings: Settings) {
         }
 
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (gatt !== g) {
+                // Ancienne connexion remplacée : on l'ignore.
+                if (newState == BluetoothProfile.STATE_DISCONNECTED) runCatching { g.close() }
+                return
+            }
             if (newState == BluetoothProfile.STATE_CONNECTED) {
+                connected = true
+                searching = false
+                handler.removeCallbacks(retryDirect)
+                handler.post { updateScan() }
                 setStatus("connecté, lecture des services…")
                 Hub.log("${sensor.name} : connecté")
                 handler.post { g.discoverServices() }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 g.close()
-                if (gatt === g) gatt = null
+                gatt = null
+                connected = false
+                Hub.sensorConnected.remove(sensor.address)
                 pending.clear()
                 busy = false
                 subscribed.clear()
@@ -222,9 +353,8 @@ class BleSensors(private val context: Context, private val settings: Settings) {
                 // 5 / 15 : authentification insuffisante ; 19 : coupé par le capteur (souvent faute d'appairage).
                 if (status == 5 || status == 15 || (status == 19 && sensor.kind == Kinds.RADAR)) needsBond = true
                 if (!closed) {
-                    setStatus("déconnecté (code $status), reconnexion dans 5 s")
-                    Hub.log("${sensor.name} : déconnecté (code $status)")
-                    handler.postDelayed({ connect() }, 5000)
+                    Hub.log("${sensor.name} : ${if (everConnected) "déconnecté" else "pas de connexion"} (code $status), recherche")
+                    if (needsBond && sensor.kind == Kinds.RADAR) handler.postDelayed({ connect() }, 5000) else handler.post { search() }
                 }
             }
         }
@@ -317,6 +447,9 @@ class BleSensors(private val context: Context, private val settings: Settings) {
 
         /** Abonnements terminés. */
         private fun onReady(g: BluetoothGatt) {
+            everConnected = true
+            Hub.sensorConnected.add(sensor.address)
+            Hub.log("${sensor.name} : prêt (${subscribed.joinToString()})")
             if ("radar" in subscribed) {
                 hasRadar = true
                 Hub.radarConnected = true

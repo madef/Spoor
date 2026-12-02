@@ -227,7 +227,7 @@ class SpoorService : Service(), SensorEventListener {
     }
 
     /** Envoi automatique à Strava, en arrière-plan, si le connecteur est actif. */
-    private fun uploadToStrava() {
+    private fun uploadToStrava(bike: String?) {
         val strava = Strava(this)
         val file = recorder.lastFile ?: return
         if (!strava.connected || !strava.autoUpload || recorder.points < 30) return
@@ -238,7 +238,6 @@ class SpoorService : Service(), SensorEventListener {
         // Copie : en-cours.gpx sera écrasé par la sortie suivante.
         val copy = java.io.File(cacheDir, recorder.lastName ?: "sortie.gpx")
         file.copyTo(copy, overwrite = true)
-        val bike = Bikes.active(settings)?.name
         val name = "Sortie Spoor" + if (bike != null) " · $bike" else ""
         Thread {
             val skip = runCatching { strava.skipReason(Rides.parse(copy, bike)) }.getOrNull()
@@ -268,6 +267,8 @@ class SpoorService : Service(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        // Vélo de la sortie, lu avant la fin du service (il est retenu pendant la sortie seulement).
+        val rideBike = if (::settings.isInitialized) Bikes.active(settings)?.name else null
         Hub.serviceRunning = false
         ReturnToRide.cancel()
         Navigator.removeAlertListener(onNavAlert)
@@ -283,13 +284,13 @@ class SpoorService : Service(), SensorEventListener {
         val batterySummary = try { battery?.finish() } catch (e: Exception) { "relevé batterie impossible : ${e.message}" }
         if (::recorder.isInitialized) {
             Hub.lastRide = try {
-                recorder.finish(Bikes.active(settings)?.name)?.let { "Sortie enregistrée : $it (${recorder.points} points)" }
+                recorder.finish(rideBike)?.let { "Sortie enregistrée : $it (${recorder.points} points)" }
                     ?: "Sortie terminée, aucun point GPS enregistré"
             } catch (e: Exception) {
                 "Sortie terminée, enregistrement impossible : ${e.message}"
             }
             if (batterySummary != null) Hub.lastRide = Hub.lastRide + "\n" + batterySummary
-            uploadToStrava()
+            uploadToStrava(rideBike)
             Hub.log(Hub.lastRide ?: "")
         }
         Navigator.stop()

@@ -123,7 +123,8 @@ class RideTrack(
     fun has(mode: TrackMode): Boolean = when (mode) {
         TrackMode.SLOPE -> true
         TrackMode.SPEED -> time.count { it != 0L } > size / 2
-        TrackMode.POWER -> power.count { it >= 0 } > size / 10
+        // Au moins 30 s de mesures : un capteur allumé en cours de route compte aussi.
+        TrackMode.POWER -> power.count { it >= 0 } >= min(30, max(1, size / 10))
         TrackMode.POWER_EST -> !has(TrackMode.POWER) && has(TrackMode.SPEED)
         TrackMode.HEART -> hr.count { it > 0 } > size / 10
     }

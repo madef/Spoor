@@ -40,14 +40,24 @@ data class Bike(
 
 object Bikes {
     /**
-     * Vélo actif : le premier dont un capteur associé a émis récemment ; sinon le vélo par défaut.
+     * Vélo actif : le premier dont un capteur associé a émis récemment ; sinon, pendant une
+     * sortie, le dernier vélo reconnu par un capteur (un capteur qui s'endort à l'arrêt ne fait
+     * pas changer de vélo) ; sinon le vélo par défaut.
      */
     fun active(settings: Settings): Bike? {
         val bikes = settings.bikes
         if (bikes.isEmpty()) return null
         val activeSensors = Hub.activeSensors()
-        return bikes.firstOrNull { b -> b.sensors.any { it in activeSensors } }
-            ?: default(settings, bikes)
+        val bySensor = bikes.firstOrNull { b -> b.sensors.any { it in activeSensors } }
+        if (Hub.serviceRunning) {
+            if (bySensor != null) {
+                if (Hub.rideBikeId != bySensor.id) Hub.log("Vélo de la sortie : ${bySensor.name} (capteur reconnu)")
+                Hub.rideBikeId = bySensor.id
+                return bySensor
+            }
+            bikes.firstOrNull { it.id == Hub.rideBikeId }?.let { return it }
+        }
+        return bySensor ?: default(settings, bikes)
     }
 
     /**

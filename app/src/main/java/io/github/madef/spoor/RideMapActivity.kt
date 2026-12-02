@@ -19,6 +19,12 @@ object TrackCache {
     private var name: String? = null
     private var track: RideTrack? = null
 
+    /** Oublie la trace en mémoire (vélo de la sortie changé : puissance estimée à recalculer). */
+    @Synchronized
+    fun forget(n: String) {
+        if (n == name) { name = null; track = null }
+    }
+
     @Synchronized
     fun get(context: Context, n: String): RideTrack? {
         if (n == name) return track

@@ -33,7 +33,7 @@
 
 - Une seule page, orange sur noir. Chaque donnée est une tuile de même taille ; vous choisissez lesquelles s'affichent et dans quel ordre (**Champs de l'écran**). Chaque champ peut être *toujours affiché*, *affiché si le capteur émet* ou *masqué*.
 - Champs : puissance (3 s et moyenne), vitesse (et moyenne), cadence (et moyenne), cardio (et moyenne), dénivelé positif, temps en mouvement (et durée totale), distance, heure, vent (sens par rapport à vous, réel et ressenti), température extérieure.
-- Barre d'état : précision GPS ou satellites, pause, capteurs, radar.
+- Barre d'état : précision GPS ou satellites, pause, capteurs, radar, vélo. Chaque capteur affiche son état en clair : **OK** (il envoie des mesures, point plein), **…** (connecté mais muet, par exemple pédalier à l'arrêt), **OFF** (pas connecté : éteint, endormi ou hors de portée ; cercle vide, texte pâle).
 - Bandeau radar vertical à droite quand un Varia est enregistré (toi en haut, les véhicules arrivent du bas, à 150 m, une petite voiture vue de dessus par véhicule) : vert 3 s quand la route redevient libre, orange quand un véhicule approche, rouge quand il arrive plus vite que le seuil (30 km/h par défaut). Contour en pointillés si le radar est perdu.
 - Une zone carte s'affiche à la demande. Elle est vide dans cette version (« carte : bientôt »).
 - **Retour au premier plan** : si une autre appli recouvre l'écran de sortie pendant une sortie, Spoor revient au bout de 30 s (réglable, 0 = jamais), seulement écran allumé et déverrouillé, hors appel, et si aucun autre écran de Spoor n'est ouvert. Il faut autoriser « Afficher par-dessus les autres applis » (Réglages → Autorisations).
@@ -59,13 +59,14 @@ Le capteur de proximité (en haut de l'écran) est lu par un service au premier 
 
 - Écran **Capteurs** : recherche, ajout, retrait. Profils standard : puissance (0x1818 : puissance et cadence, ex. Favero Assioma), cardio (0x180D), vitesse et cadence (0x1816).
 - Radar Garmin Varia par son service propriétaire. Spoor demande d'abord l'appairage Bluetooth, que le radar exige. Bip sur le son des alarmes (entendu même téléphone en silencieux) à l'arrivée d'un véhicule, double bip s'il arrive vite, vibration au choix, et réveil de l'écran (éco ou éteint) pour un véhicule rapide. La lumière arrière se commande depuis le menu rapide (marche/arrêt, modes fixe et peloton ; clignotants seulement si activés dans les réglages) et est éteinte au départ de chaque sortie par défaut.
+- Un capteur absent au départ (éteint, endormi) est cherché pendant toute la sortie par une recherche Bluetooth filtrée sur son adresse : dès qu'il émet, Spoor s'y connecte et l'enregistre. Pas encore testé sur la route.
 - Sans capteur de puissance, Spoor affiche une **puissance estimée** à partir de la vitesse, de la pente, du vent, de la température, de l'altitude et du poids du cycliste et du vélo. C'est une estimation (±15 à 25 %).
 - Le baromètre du téléphone, s'il existe, donne une altitude plus stable pour la pente et le dénivelé.
 
 ### Vélos et cycliste
 
 - **Vélos et cycliste** : poids du cycliste équipé et liste des vélos (nom, type route / gravel / VTT / ville, poids, capteurs montés dessus).
-- Spoor prend le premier vélo dont un capteur émet ; sinon le vélo par défaut, choisi dans l’écran Vélos (à défaut, le premier vélo sans capteur associé). Le type règle l’aérodynamisme et le roulement pour la puissance estimée.
+- Spoor prend le premier vélo dont un capteur émet ; pendant une sortie, ce vélo est gardé jusqu'à la fin même si le capteur s'endort (un capteur allumé en route fait donc passer la sortie sur son vélo). Sinon le vélo par défaut, choisi dans l’écran Vélos (à défaut, le premier vélo sans capteur associé). Le type règle l’aérodynamisme et le roulement pour la puissance estimée.
 - La taille des pneus (choisie dans une liste) n'apparaît que si vous avez un capteur de vitesse.
 
 ### Enregistrement
@@ -74,7 +75,7 @@ Le capteur de proximité (en haut de l'écran) est lu par un service au premier 
 - **Pause automatique** sous 3 km/h pendant 5 s (désactivable) : moyennes et temps en mouvement hors pauses.
 - À la fin de la sortie, la trace est enregistrée en **GPX** dans `Téléchargements/Spoor/spoor-AAAA-MM-JJ-HHMM.gpx`, un point par seconde, avec puissance, cardio et cadence dans les extensions lues par Strava et Komoot.
 - Un **relevé batterie** est enregistré à côté (`…-batterie.csv`, une ligne toutes les 30 s : pourcentage, courant, tension, température, état de l'écran et du GPS), avec un résumé sur l'accueil (% par heure, autonomie estimée).
-- **Mes sorties** (accueil) : totaux de la semaine, du mois ou de l'année (distance, temps en mouvement, dénivelé), liste des sorties et détail de chacune (moyennes et maxima de puissance, cardio, cadence, vitesse max), avec envoi à Strava, partage du GPX et suppression de la liste (la copie dans Téléchargements est gardée). Chaque sortie est aussi gardée dans l'appli ; les GPX de `Téléchargements/Spoor` créés depuis l'installation sont repris. Les activités Strava et les tours réalisés Komoot (vélo seulement) apparaissent dans la même liste, avec leur source ; une sortie présente à plusieurs endroits (départ à 15 min près, distance à 10 % près) n'apparaît qu'une fois. La liste des sorties distantes est gardée sur le téléphone et seules les plus récentes sont demandées ; le tracé complet est téléchargé à l'ouverture. La liste s'affiche par 30. Lire les activités Strava demande l'autorisation `activity:read_all` : une connexion d'avant le build 44 doit être refaite.
+- **Mes sorties** (accueil) : totaux de la semaine, du mois ou de l'année (distance, temps en mouvement, dénivelé), liste des sorties et détail de chacune (moyennes et maxima de puissance, cardio, cadence, vitesse max), avec envoi à Strava, partage du GPX, **Modifier la sortie** (changer son vélo ; pas répercuté sur Strava) et suppression de la liste (la copie dans Téléchargements est gardée). Chaque sortie est aussi gardée dans l'appli ; les GPX de `Téléchargements/Spoor` créés depuis l'installation sont repris. Les activités Strava et les tours réalisés Komoot (vélo seulement) apparaissent dans la même liste, avec leur source ; une sortie présente à plusieurs endroits (départ à 15 min près, distance à 10 % près) n'apparaît qu'une fois. La liste des sorties distantes est gardée sur le téléphone et seules les plus récentes sont demandées ; le tracé complet est téléchargé à l'ouverture. La liste s'affiche par 30. Lire les activités Strava demande l'autorisation `activity:read_all` : une connexion d'avant le build 44 doit être refaite.
 
 ### Météo
 

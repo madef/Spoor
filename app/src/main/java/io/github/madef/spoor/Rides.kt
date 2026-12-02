@@ -76,6 +76,18 @@ object Rides {
         prefs(context).edit().remove("deleted:$name").apply()
     }
 
+    /** Change le vélo d'une sortie enregistrée (fichier à côté du GPX) et oublie son résumé en cache. */
+    fun setBike(context: Context, name: String, bike: String) {
+        if (file(context, name) == null || RemoteRides.isRemote(name)) error("sortie introuvable")
+        val d = dir(context)
+        val side = File(d, name + SIDE)
+        val o = runCatching { JSONObject(side.readText()) }.getOrDefault(JSONObject())
+        side.writeText(o.put("bike", bike).toString())
+        val index = readIndex(context)
+        index.remove(name)
+        writeIndex(context, index)
+    }
+
     fun delete(context: Context, name: String) {
         val d = dir(context)
         File(d, name).delete()

@@ -74,6 +74,7 @@ class RideView(context: Context, private val settings: Settings) : View(context)
     private val amber = Color.rgb(0xFF, 0x8A, 0x1F)
     private val amberDim = Color.rgb(0x9A, 0x52, 0x0F)
     private val amberFaint = Color.rgb(0x4A, 0x28, 0x08)
+    private val amberMuted = Color.rgb(0x8A, 0x4C, 0x12)
     private val alert = Color.rgb(0xFF, 0x3B, 0x1F)
 
     private val condensed: Typeface = Typeface.create(Typeface.create("sans-serif-condensed", Typeface.NORMAL), 500, false)
@@ -272,10 +273,17 @@ class RideView(context: Context, private val settings: Settings) : View(context)
         var x = left
         fun item(text: String, ok: Boolean) {
             if (x + dp(10f) + labelPaint.measureText(text) > limit) return
+            // Point plein = actif ; cercle vide et texte pâle = inactif.
             dotPaint.color = if (ok) amber else amberFaint
+            dotPaint.style = if (ok) Paint.Style.FILL else Paint.Style.STROKE
+            dotPaint.strokeWidth = dp(1.2f)
             c.drawCircle(x + dp(3f), y - dp(4f), dp(3f), dotPaint)
+            dotPaint.style = Paint.Style.FILL
+            val oldColor = labelPaint.color
+            if (!ok) labelPaint.color = amberMuted
             x += dp(10f)
             c.drawText(text, x, y, labelPaint)
+            labelPaint.color = oldColor
             x += labelPaint.measureText(text) + dp(12f)
         }
         val gps = when {
@@ -284,11 +292,19 @@ class RideView(context: Context, private val settings: Settings) : View(context)
             else -> "GPS ${Hub.satsUsed}/${Hub.satsVisible}…"
         }
         item(gps, Hub.gpsFresh)
-        Hub.activeBikeName?.let { item(it.uppercase(), true) }
         if (Hub.paused) item("PAUSE", true)
-        if (Kinds.POWER in kinds) item("PWR", Hub.power.fresh)
-        if (Kinds.HEART in kinds) item("FC", Hub.heartRate.fresh)
-        if (Kinds.RADAR in kinds) item("RADAR", Hub.radarConnected)
+        // Capteurs : « OK » s'il envoie des mesures, « … » s'il est connecté sans rien envoyer
+        // (pédalier à l'arrêt), « OFF » s'il n'est pas connecté (éteint, endormi, hors de portée).
+        fun sensor(label: String, kind: String, receiving: Boolean) {
+            val connected = settings.sensors.any { it.kind == kind && it.address in Hub.sensorConnected }
+            val state = when { receiving -> "OK"; connected -> "…"; else -> "OFF" }
+            item("$label $state", receiving)
+        }
+        if (Kinds.POWER in kinds) sensor("PWR", Kinds.POWER, Hub.power.fresh)
+        if (Kinds.HEART in kinds) sensor("FC", Kinds.HEART, Hub.heartRate.fresh)
+        if (Kinds.CSC in kinds) sensor("CAD", Kinds.CSC, Hub.speed.fresh || Hub.cadence.fresh)
+        if (Kinds.RADAR in kinds) item("RADAR " + if (Hub.radarConnected) "OK" else "OFF", Hub.radarConnected)
+        Hub.activeBikeName?.let { item(it.uppercase(), true) }
         if (Fields.needsWeather(settings) && Wind.speedKmh == null && Wind.lastError != null) item("MÉTÉO", false)
     }
 

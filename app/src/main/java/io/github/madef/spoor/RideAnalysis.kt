@@ -21,6 +21,10 @@ class RideAnalysis private constructor(val t: RideTrack, ftpW: Int?, hrMaxBpm: I
     val movingS: Int
     val pow: DoubleArray?      // W par seconde en mouvement (mesurée ou estimée)
     val powerEstimated: Boolean
+    /** Part du temps en mouvement couverte par le capteur de puissance (0 à 1) ; le reste est estimé. */
+    val powerCoverage: Double
+    /** Puissance mesurée seule (0 où le capteur manquait), pour les records. */
+    private val powMeasured: DoubleArray?
     private val hrS: IntArray?
     private val cadS: IntArray?
 
@@ -37,8 +41,14 @@ class RideAnalysis private constructor(val t: RideTrack, ftpW: Int?, hrMaxBpm: I
         }
         secIdx = idx.toIntArray()
         movingS = secIdx.size
+        // Capteur arrivé en cours de route (ou perdu un moment) : les secondes sans mesure
+        // prennent la puissance estimée, pour que moyenne et énergie restent justes.
+        val measured = if (hasP) secIdx.count { t.power[it] >= 0 } else 0
+        powerCoverage = if (hasP && movingS > 0) measured.toDouble() / movingS else 0.0
+        powMeasured = if (hasP) DoubleArray(movingS) { max(0, t.power[secIdx[it]]).toDouble() } else null
         pow = when {
-            hasP -> DoubleArray(movingS) { max(0, t.power[secIdx[it]]).toDouble() }
+            hasP && powerCoverage >= 0.98 -> powMeasured
+            hasP -> DoubleArray(movingS) { val p = t.power[secIdx[it]]; if (p >= 0) p.toDouble() else t.powerEst[secIdx[it]] }
             hasEst -> DoubleArray(movingS) { t.powerEst[secIdx[it]] }
             else -> null
         }
@@ -68,7 +78,7 @@ class RideAnalysis private constructor(val t: RideTrack, ftpW: Int?, hrMaxBpm: I
     val load: Int? = if (intensity != null && np != null && ftp != null) (movingS * np * intensity / (ftp * 3600.0) * 100).roundToInt() else null
 
     /** Meilleure puissance moyenne sur chaque durée de [DURATIONS] ; −1 si la sortie est plus courte. */
-    val curve: IntArray = bests(pow)
+    val curve: IntArray = bests(powMeasured ?: pow)
 
     /** Part du temps dans chaque zone de puissance (7 zones, % de la FTP). */
     val powerZones: DoubleArray? = if (pow != null && ftp != null) shares(pow.size, 7) { i ->
@@ -214,7 +224,7 @@ class RideAnalysis private constructor(val t: RideTrack, ftpW: Int?, hrMaxBpm: I
 
     // ---------- Séries pour les graphiques (indexées par point de la trace) ----------
     fun powerSeries(): DoubleArray? = when {
-        t.has(TrackMode.POWER) -> DoubleArray(t.size) { max(0, t.power[it]).toDouble() }
+        t.has(TrackMode.POWER) -> DoubleArray(t.size) { if (t.power[it] >= 0) t.power[it].toDouble() else t.powerEst[it] }
         t.has(TrackMode.POWER_EST) -> t.powerEst
         else -> null
     }?.let { smooth(it, 15) }

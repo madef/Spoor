@@ -33,7 +33,7 @@
 
 - One single page, orange on black. Each data field is a tile of the same size; you choose which fields appear and in which order (**Champs de l'écran**, screen fields). Each field can be *always shown*, *shown only when its sensor is sending*, or *hidden*.
 - Fields: power (3 s and average), speed (and average), cadence (and average), heart rate (and average), elevation gain, moving time (and total time), distance, clock, wind (direction relative to you, real and felt), outside temperature.
-- Status bar: GPS accuracy or satellites, pause, sensors, radar.
+- Status bar: GPS accuracy or satellites, pause, sensors, radar, bike. Each sensor shows its state in words: **OK** (sending data, filled dot), **…** (connected but silent, e.g. cranks not turning), **OFF** (not connected: off, asleep or out of range; hollow dot, dim text).
 - Vertical radar strip on the right when a Varia radar is paired (rider at the top, vehicles coming up from the bottom, 150 m away, one small top-view car per vehicle): green for 3 s when the road is clear again, orange when a vehicle approaches, red when it closes faster than the set threshold (30 km/h by default). Dashed outline when the radar is lost.
 - A map area can be shown on demand. It is an empty placeholder in this version ("map: soon").
 - **Back to front**: if another app covers the ride screen during a ride, Spoor comes back after 30 s (adjustable, 0 = never), only with the screen on and unlocked, outside calls, and when no other Spoor screen is open. Needs the "Display over other apps" permission (Réglages → permissions).
@@ -59,13 +59,14 @@ The proximity sensor (top of the screen) is read by a foreground service, also w
 
 - **Capteurs** (sensors) screen: scan, add, remove. Standard profiles: cycling power (0x1818: power and cadence, e.g. Favero Assioma), heart rate (0x180D), speed and cadence (0x1816).
 - Garmin Varia radar through its proprietary service. Spoor asks for Bluetooth pairing first, which the radar requires. Beep on the alarm stream (heard even when the phone is on silent) when a vehicle arrives, double beep when it is fast, optional vibration, and the screen wakes up (eco or off) for a fast vehicle. The tail light is switched from the quick menu (on/off, solid and peloton modes; flashing modes only if enabled in settings) and is off at the start of each ride by default.
+- A sensor missing at the start (off, asleep) is searched for during the whole ride with a Bluetooth scan filtered on its address: as soon as it advertises, Spoor connects and records it. Not yet tested on the road.
 - Without a power meter, Spoor shows an **estimated power** from speed, slope, wind, temperature, altitude and the weight of rider and bike. It is an estimate (±15 to 25 %).
 - The phone's barometer, when present, gives a steadier altitude for slope and elevation gain.
 
 ### Bikes and rider
 
 - **Vélos et cycliste** (bikes and rider): rider weight with gear, and a list of bikes (name, type road / gravel / MTB / city, weight, sensors mounted on it).
-- Spoor picks the first bike whose sensor is sending; otherwise the default bike, chosen in the Vélos screen (failing that, the first bike without sensors). The bike type sets drag and rolling resistance for the estimated power.
+- Spoor picks the first bike whose sensor is sending; during a ride that bike is kept until the end even if the sensor falls asleep (so a sensor switched on mid-ride moves the ride to its bike). Otherwise the default bike, chosen in the Vélos screen (failing that, the first bike without sensors). The bike type sets drag and rolling resistance for the estimated power.
 - Tyre size (from a list) only appears when you have a speed sensor.
 
 ### Recording
@@ -74,7 +75,7 @@ The proximity sensor (top of the screen) is read by a foreground service, also w
 - **Auto-pause** below 3 km/h for 5 s (can be turned off): averages and moving time exclude pauses.
 - At the end of a ride, the track is saved as **GPX** in `Downloads/Spoor/spoor-YYYY-MM-DD-HHMM.gpx`, one point per second, with power, heart rate and cadence in the extensions read by Strava and Komoot.
 - A **battery log** is saved next to it (`…-batterie.csv`, one line every 30 s: percentage, current, voltage, temperature, screen and GPS state), with a summary on the home screen (% per hour, estimated battery life).
-- **Mes sorties** (home screen): weekly, monthly or yearly totals (distance, moving time, elevation gain), a list of rides and details for each one (average and max power, heart rate, cadence, max speed), with Strava upload, GPX sharing and removal from the list (the copy in Downloads is kept). Each ride is also kept inside the app; GPX files in `Downloads/Spoor` created since the app was installed are picked up. Strava activities and Komoot recorded tours (cycling only) are shown in the same list, marked with their source; a ride found in several places (same start within 15 min, distance within 10 %) appears once. The list of remote rides is kept on the phone and only newer rides are requested; the full track is downloaded when a ride is opened. The list shows 30 rides at a time. Reading Strava activities needs the `activity:read_all` permission: connections made before build 44 must reconnect.
+- **Mes sorties** (home screen): weekly, monthly or yearly totals (distance, moving time, elevation gain), a list of rides and details for each one (average and max power, heart rate, cadence, max speed), with Strava upload, GPX sharing, **Modifier la sortie** (edit the ride: change its bike; not sent to Strava) and removal from the list (the copy in Downloads is kept). Each ride is also kept inside the app; GPX files in `Downloads/Spoor` created since the app was installed are picked up. Strava activities and Komoot recorded tours (cycling only) are shown in the same list, marked with their source; a ride found in several places (same start within 15 min, distance within 10 %) appears once. The list of remote rides is kept on the phone and only newer rides are requested; the full track is downloaded when a ride is opened. The list shows 30 rides at a time. Reading Strava activities needs the `activity:read_all` permission: connections made before build 44 must reconnect.
 
 ### Weather
 
