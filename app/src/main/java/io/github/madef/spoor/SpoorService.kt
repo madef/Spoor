@@ -238,9 +238,11 @@ class SpoorService : Service(), SensorEventListener {
         // Copie : en-cours.gpx sera écrasé par la sortie suivante.
         val copy = java.io.File(cacheDir, recorder.lastName ?: "sortie.gpx")
         file.copyTo(copy, overwrite = true)
-        val name = "Sortie Spoor" + if (bike != null) " · $bike" else ""
+        val settings = Settings(this)
         Thread {
-            val skip = runCatching { strava.skipReason(Rides.parse(copy, bike)) }.getOrNull()
+            val summary = runCatching { Rides.parse(copy, bike) }.getOrNull()
+            val name = summary?.let { RideNames.of(settings, it) } ?: "Sortie"
+            val skip = summary?.let { runCatching { strava.skipReason(it) }.getOrNull() }
             val msg = if (skip != null) {
                 "Pas d'envoi automatique à Strava : $skip. Tu peux l'envoyer depuis Mes sorties."
             } else {

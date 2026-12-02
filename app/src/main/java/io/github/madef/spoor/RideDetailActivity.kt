@@ -7,8 +7,11 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.widget.ArrayAdapter
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
@@ -76,7 +79,7 @@ class RideDetailActivity : Activity() {
         title = SimpleDateFormat("EEE d MMM · HH:mm", Locale.FRANCE).format(java.util.Date(s.startMs))
             .replaceFirstChar { it.uppercase() }
         root.add(trackBox)
-        root.add(text(e.title ?: s.bike ?: "Sortie", 22f, true).apply { setPadding(0, dp(12), 0, 0) })
+        root.add(text(RideNames.of(Settings(this), s, e.title.takeIf { e.remoteOnly }), 22f, true).apply { setPadding(0, dp(12), 0, 0) })
         root.add(text((listOfNotNull(s.bike) + e.sources.map { it.label }).joinToString(" · "), 13f).apply { setTextColor(SPOOR_ORANGE) })
         root.addView(tabsBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
         root.add(content)
@@ -657,7 +660,7 @@ class RideDetailActivity : Activity() {
 
     private fun sendToStrava(s: RideSummary, strava: Strava) {
         val f = Rides.file(this, s.name) ?: return toast("Fichier GPX introuvable")
-        val title = "Sortie Spoor" + (s.bike?.let { " · $it" } ?: "")
+        val title = RideNames.of(Settings(this), s, entry?.title?.takeIf { entry?.remoteOnly == true })
         toast("Envoi à Strava…")
         thread {
             val copy = File(cacheDir, s.name)
@@ -677,25 +680,46 @@ class RideDetailActivity : Activity() {
         startActivity(Intent.createChooser(send, "Partager la sortie"))
     }
 
-    /** Modifier la sortie : pour l'instant, le vélo (puissance estimée, titre, liste). */
+    /** Modifier la sortie : nom, type de sortie et vélo (puissance estimée, nom, liste). */
     private fun editRide(s: RideSummary) {
-        val bikes = Settings(this).bikes
-        if (bikes.isEmpty()) return toast("Aucun vélo : ajoute-en dans Configuration › Vélos")
-        val names = bikes.map { it.name }
-        var choice = names.indexOf(s.bike)
+        val settings = Settings(this)
+        val bikes = settings.bikes
+        val form = column()
+        val name = EditText(this).apply {
+            hint = RideNames.auto(settings, s.copy(title = null))
+            setText(s.title ?: "")
+            setSingleLine()
+        }
+        form.add(text("Nom (laisser vide : nom automatique)", 14f)); form.add(name)
+        val sports = listOf("Selon le vélo") + BikeType.entries.map { it.label }
+        val sport = Spinner(this).apply {
+            adapter = ArrayAdapter(this@RideDetailActivity, android.R.layout.simple_spinner_dropdown_item, sports)
+            setSelection(s.sport?.let { it.ordinal + 1 } ?: 0)
+        }
+        form.add(text("Type de sortie", 14f)); form.add(sport)
+        // Un vélo supprimé depuis reste proposé, pour ne pas l'effacer sans le vouloir.
+        val bikeNames = bikes.map { it.name } + listOfNotNull(s.bike?.takeIf { b -> bikes.none { it.name == b } })
+        val bike = Spinner(this).apply {
+            adapter = ArrayAdapter(this@RideDetailActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Aucun") + bikeNames)
+            setSelection(bikeNames.indexOf(s.bike) + 1)
+        }
+        form.add(text("Vélo", 14f)); form.add(bike)
         val onStrava = entry?.stravaId != null
         AlertDialog.Builder(this)
-            .setTitle("Vélo de la sortie")
-            .setSingleChoiceItems(names.toTypedArray(), choice) { _, i -> choice = i }
+            .setTitle("Modifier la sortie")
+            .setView(ScrollView(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(form) })
             .setPositiveButton("Enregistrer") { _, _ ->
-                val bike = names.getOrNull(choice) ?: return@setPositiveButton
-                if (bike == s.bike) return@setPositiveButton
+                val newBike = bikeNames.getOrNull(bike.selectedItemPosition - 1)
+                val newSport = BikeType.entries.getOrNull(sport.selectedItemPosition - 1)
+                val newTitle = name.text.toString().trim().ifBlank { null }
+                if (newBike == s.bike && newSport == s.sport && newTitle == s.title) return@setPositiveButton
+                val bikeChanged = newBike != s.bike
                 thread {
-                    val ok = runCatching { Rides.setBike(this, s.name, bike) }.isSuccess
-                    TrackCache.forget(s.name)
+                    val ok = runCatching { Rides.edit(this, s.name, newBike, newTitle, newSport) }.isSuccess
+                    if (bikeChanged) TrackCache.forget(s.name)
                     main.post {
                         if (isDestroyed) return@post
-                        toast(if (!ok) "Modification impossible" else if (onStrava) "Vélo changé dans Spoor (pas sur Strava)" else "Vélo changé")
+                        toast(if (!ok) "Modification impossible" else if (onStrava) "Sortie modifiée dans Spoor (pas sur Strava)" else "Sortie modifiée")
                         recreate()
                     }
                 }

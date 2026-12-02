@@ -4,11 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Type de vélo : valeurs par défaut d'aérodynamisme (CdA, m²) et de roulement (Crr). */
-enum class BikeType(val label: String, val cda: Double, val crr: Double) {
-    ROAD("Route", 0.32, 0.0045),
-    GRAVEL("Gravel", 0.38, 0.0070),
-    MTB("VTT", 0.45, 0.0110),
-    CITY("Ville", 0.55, 0.0080),
+enum class BikeType(val label: String, val cda: Double, val crr: Double, val ride: String) {
+    ROAD("Route", 0.32, 0.0045, "route"),
+    GRAVEL("Gravel", 0.38, 0.0070, "gravel"),
+    MTB("VTT", 0.45, 0.0110, "VTT"),
+    CITY("Ville", 0.55, 0.0080, "en ville"),
 }
 
 /** Un vélo : ses caractéristiques et les capteurs qui le désignent. */
@@ -19,11 +19,13 @@ data class Bike(
     val weightKg: Double,
     val wheelMm: Int,
     val sensors: Set<String>, // adresses des capteurs montés sur ce vélo
+    val designation: String = "", // pour le nom des sorties (« vélo trekking » → « Sortie vélo trekking »)
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("type", type.name)
         .put("weightKg", weightKg).put("wheelMm", wheelMm)
         .put("sensors", JSONArray(sensors.toList()))
+        .put("designation", designation)
 
     companion object {
         fun fromJson(o: JSONObject): Bike {
@@ -33,6 +35,7 @@ data class Bike(
                 BikeType.entries.firstOrNull { it.name == o.optString("type") } ?: BikeType.ROAD,
                 o.optDouble("weightKg", 9.0), o.optInt("wheelMm", 2150),
                 (0 until arr.length()).map { arr.getString(it) }.toSet(),
+                o.optString("designation"),
             )
         }
     }

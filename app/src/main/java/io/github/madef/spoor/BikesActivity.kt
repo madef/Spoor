@@ -91,6 +91,10 @@ class BikesActivity : Activity() {
     private fun edit(existing: Bike?) {
         val form = column()
         val name = EditText(this).apply { hint = "Nom (ex. Gravel)"; setText(existing?.name ?: "") }
+        val designation = EditText(this).apply {
+            hint = "ex. vélo trekking (laisser vide : type et moment)"
+            setText(existing?.designation ?: "")
+        }
         val type = Spinner(this).apply {
             adapter = ArrayAdapter(this@BikesActivity, android.R.layout.simple_spinner_dropdown_item, BikeType.entries.map { it.label })
             setSelection((existing?.type ?: BikeType.GRAVEL).ordinal)
@@ -107,6 +111,7 @@ class BikesActivity : Activity() {
             setSelection(Tyres.indexFor(existing?.wheelMm ?: 2150))
         }
         form.add(name)
+        form.add(text("Désignation pour le nom des sorties", 14f)); form.add(designation)
         form.add(text("Type", 14f)); form.add(type)
         form.add(text("Poids du vélo (kg)", 14f)); form.add(weight)
         if (hasSpeedSensor) {
@@ -131,6 +136,7 @@ class BikesActivity : Activity() {
                     weight.text.toString().replace(',', '.').toDoubleOrNull() ?: 10.0,
                     if (hasSpeedSensor) tyres[wheel.selectedItemPosition].second else existing?.wheelMm ?: 2150,
                     checks.filter { it.isChecked }.map { it.tag as String }.toSet(),
+                    designation.text.toString().trim(),
                 )
                 val bikes = settings.bikes.toMutableList()
                 val i = bikes.indexOfFirst { it.id == bike.id }

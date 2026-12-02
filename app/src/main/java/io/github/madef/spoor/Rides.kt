@@ -30,6 +30,8 @@ data class RideSummary(
     val avgHr: Int?, val maxHr: Int?,
     val avgCad: Int?,
     val bike: String?,
+    val title: String? = null,    // nom donné à la main (sinon nom automatique, voir RideNames)
+    val sport: BikeType? = null,  // type de sortie choisi à la main (sinon celui du vélo)
 ) {
     val avgKmh: Double get() = if (movingS > 0) distanceM / movingS * 3.6 else 0.0
 
@@ -38,7 +40,7 @@ data class RideSummary(
         .put("movingS", movingS).put("totalS", totalS).put("gainM", gainM).put("maxKmh", maxKmh)
         .putOpt("avgPower", avgPower).putOpt("maxPower", maxPower)
         .putOpt("avgHr", avgHr).putOpt("maxHr", maxHr).putOpt("avgCad", avgCad)
-        .putOpt("bike", bike)
+        .putOpt("bike", bike).putOpt("title", title).putOpt("sport", sport?.name)
 
     companion object {
         private fun JSONObject.intOrNull(k: String) = if (has(k)) getInt(k) else null
@@ -47,8 +49,35 @@ data class RideSummary(
             o.getLong("movingS"), o.getLong("totalS"), o.getDouble("gainM"), o.getDouble("maxKmh"),
             o.intOrNull("avgPower"), o.intOrNull("maxPower"), o.intOrNull("avgHr"), o.intOrNull("maxHr"),
             o.intOrNull("avgCad"), o.optString("bike").ifBlank { null },
+            o.optString("title").ifBlank { null },
+            BikeType.entries.firstOrNull { it.name == o.optString("sport") },
         )
     }
+}
+
+/**
+ * Nom des sorties : le nom donné à la main ; sinon « Sortie » + désignation du vélo
+ * (« Sortie vélo trekking ») ; sinon « Sortie » + type + moment (« Sortie gravel du matin »).
+ */
+object RideNames {
+    fun moment(ms: Long): String = when (java.util.Calendar.getInstance().apply { timeInMillis = ms }.get(java.util.Calendar.HOUR_OF_DAY)) {
+        in 5..10 -> "du matin"
+        in 11..13 -> "du midi"
+        in 14..17 -> "de l'après-midi"
+        in 18..21 -> "du soir"
+        else -> "de nuit"
+    }
+
+    fun auto(settings: Settings, s: RideSummary): String {
+        val bike = settings.bikes.firstOrNull { it.name == s.bike }
+        val type = s.sport ?: bike?.type
+        if (bike != null && bike.designation.isNotBlank() && type == bike.type) return "Sortie " + bike.designation.trim()
+        return listOfNotNull("Sortie", type?.ride, moment(s.startMs)).joinToString(" ")
+    }
+
+    /** Nom affiché : nom donné à la main, puis titre Strava/Komoot, puis nom automatique. */
+    fun of(settings: Settings, s: RideSummary, remoteTitle: String? = null): String =
+        s.title ?: remoteTitle ?: auto(settings, s)
 }
 
 /**
@@ -76,13 +105,18 @@ object Rides {
         prefs(context).edit().remove("deleted:$name").apply()
     }
 
-    /** Change le vélo d'une sortie enregistrée (fichier à côté du GPX) et oublie son résumé en cache. */
-    fun setBike(context: Context, name: String, bike: String) {
+    /**
+     * Change le vélo, le nom et le type d'une sortie enregistrée (fichier à côté du GPX) et oublie
+     * son résumé en cache. Nom ou type nul : automatique.
+     */
+    fun edit(context: Context, name: String, bike: String?, title: String?, sport: BikeType?) {
         if (file(context, name) == null || RemoteRides.isRemote(name)) error("sortie introuvable")
         val d = dir(context)
         val side = File(d, name + SIDE)
         val o = runCatching { JSONObject(side.readText()) }.getOrDefault(JSONObject())
-        side.writeText(o.put("bike", bike).toString())
+        o.remove("bike"); o.remove("title"); o.remove("sport")
+        o.putOpt("bike", bike).putOpt("title", title?.trim()?.ifBlank { null }).putOpt("sport", sport?.name)
+        side.writeText(o.toString())
         val index = readIndex(context)
         index.remove(name)
         writeIndex(context, index)
@@ -113,10 +147,14 @@ object Rides {
                 runCatching { out += RideSummary.fromJson(cached.getJSONObject("summary")) }
                 continue
             }
-            val bike = runCatching {
-                JSONObject(File(d, f.name + SIDE).readText()).optString("bike").ifBlank { null }
-            }.getOrNull()
-            val s = runCatching { parse(f, bike) }.getOrNull() ?: continue
+            val side = runCatching { JSONObject(File(d, f.name + SIDE).readText()) }.getOrNull()
+            val bike = side?.optString("bike")?.ifBlank { null }
+            val s = runCatching {
+                parse(f, bike).copy(
+                    title = side?.optString("title")?.ifBlank { null },
+                    sport = BikeType.entries.firstOrNull { it.name == side?.optString("sport") },
+                )
+            }.getOrNull() ?: continue
             if (s.distanceM < 50) continue // essais à l'arrêt
             out += s
             index.put(f.name, JSONObject().put("length", f.length()).put("summary", s.toJson()))

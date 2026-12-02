@@ -32,8 +32,9 @@ class RidesActivity : Activity() {
     private var filter = ListFilter()
     private val dayFmt = SimpleDateFormat("EEEE d MMMM yyyy", Locale.FRANCE)
 
+    private val settings by lazy { Settings(this) }
     private fun matches(e: RemoteRides.Entry): Boolean = filter.matches(e.summary.distanceM,
-        listOf(e.title, e.summary.bike, dayFmt.format(java.util.Date(e.summary.startMs))) + e.sources.map { it.label })
+        listOf(RideNames.of(settings, e.summary, e.title.takeIf { e.remoteOnly }), e.title, e.summary.bike, dayFmt.format(java.util.Date(e.summary.startMs))) + e.sources.map { it.label })
     private lateinit var tabs: LinearLayout
     private lateinit var totals: LinearLayout
     private lateinit var list: LinearLayout
@@ -312,7 +313,7 @@ class RidesActivity : Activity() {
             }
             // Petite marque de source : Spoor, Strava, Komoot (toutes celles où figure la sortie).
             item.addView(TextView(this).apply {
-                text = (listOfNotNull(e.title?.takeIf { e.remoteOnly }) + e.sources.map { it.label }).joinToString(" · ")
+                text = (listOf(RideNames.of(settings, s, e.title.takeIf { e.remoteOnly })) + e.sources.map { it.label }).joinToString(" · ")
                 textSize = 12f
                 setTextColor(SPOOR_ORANGE)
                 maxLines = 1
