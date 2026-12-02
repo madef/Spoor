@@ -30,6 +30,7 @@ class SportProfileActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         title = "Profil sportif"
+        Crash.install(this)
         root = column()
         root.add(text("Analyse des sorties…", 15f))
         setContentView(ScrollView(this).apply { addView(root) })
@@ -48,8 +49,36 @@ class SportProfileActivity : Activity() {
         }
     }
 
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (isDestroyed) return
+            if (EffortsSync.status(this@SportProfileActivity).active) {
+                entriesCache.let { if (it.isNotEmpty()) render() }
+                main.postDelayed(this, 5_000)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        main.removeCallbacks(ticker)
+        main.postDelayed(ticker, 5_000)
+    }
+
+    override fun onPause() {
+        main.removeCallbacks(ticker)
+        super.onPause()
+    }
+
     private fun render() {
+        val y = (root.parent as? ScrollView)?.scrollY ?: 0
+        root.post { (root.parent as? ScrollView)?.scrollTo(0, y) }
         root.removeAllViews()
+        Crash.last(this)?.let { (at, txt) ->
+            root.add(section("DERNIER PLANTAGE (${SimpleDateFormat("HH:mm", Locale.FRANCE).format(java.util.Date(at))})"))
+            root.add(text(txt.lines().take(12).joinToString("\n"), 11f).apply { setTextIsSelectable(true) })
+            root.add(button("Effacer") { Crash.clear(this); render() })
+        }
         root.add(note("Sert aux zones, à l'intensité et à la charge dans l'analyse des sorties. Chaque sortie utilise la valeur en vigueur à sa date."))
         val chips = row()
         listOf(365 to "1 an", 3 * 365 to "3 ans", 0 to "Tout").forEach { (d, l) ->
@@ -109,11 +138,19 @@ class SportProfileActivity : Activity() {
             val f = SimpleDateFormat("HH:mm", Locale.FRANCE)
             root.add(text(listOfNotNull(
                 "Reste ${todo.size} activité" + (if (todo.size > 1) "s" else "") + " Strava à lire" + if (todo.isNotEmpty()) " (≈ ${Math.max(1, (todo.size + EffortsSync.PER_DAY - 1) / EffortsSync.PER_DAY)} j)" else "",
-                if (st.active) "En cours en tâche de fond" + (if (st.lastRunMs > 0) ", dernière passe à ${f.format(java.util.Date(st.lastRunMs))}" else ", première passe dans la minute") else null,
+                if (st.active) (if (EffortsSync.isRunning) "Lecture en cours (${st.doneTotal} lues)" else "En tâche de fond, prochaine passe dans le quart d'heure") +
+                    (if (st.lastRunMs > 0) ", dernière passe à ${f.format(java.util.Date(st.lastRunMs))}" else "") else null,
                 st.error?.let { "Note : $it" },
             ).joinToString(". ") + ".", 13f).apply { alpha = 0.8f })
             root.add(button(if (st.active) "Arrêter la lecture en tâche de fond" else "Lire les ${todo.size} activités Strava en tâche de fond") {
-                if (st.active) EffortsSync.stop(this) else EffortsSync.start(this)
+                val r = runCatching {
+                    if (st.active) EffortsSync.stop(this) else {
+                        EffortsSync.start(this)
+                        // Première passe tout de suite, sans attendre le planificateur d'Android.
+                        thread { EffortsSync.runOnce(applicationContext) }
+                    }
+                }
+                r.exceptionOrNull()?.let { android.widget.Toast.makeText(this, "Impossible : ${it.message}", android.widget.Toast.LENGTH_LONG).show() }
                 render()
             })
             if (st.active) root.add(button("Actualiser") { refresh() })

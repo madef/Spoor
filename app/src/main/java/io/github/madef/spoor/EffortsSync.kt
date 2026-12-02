@@ -68,13 +68,29 @@ object EffortsSync {
             .sortedByDescending { it.summary.startMs }
     }
 
-    /** Une passe : au plus [PER_RUN] activités (et le plafond du jour). Hors du fil principal. */
+    private val running = java.util.concurrent.atomic.AtomicBoolean(false)
+    val isRunning get() = running.get()
+
+    /** Une passe, sans jamais en lancer deux à la fois ; une erreur inattendue est notée pour l'écran. */
     fun runOnce(c: Context) {
+        if (!running.compareAndSet(false, true)) return
+        try {
+            prefs(c).edit().putLong("lastStart", System.currentTimeMillis()).apply()
+            pass(c)
+        } catch (e: Throwable) {
+            prefs(c).edit().putString("error", "erreur : ${e.javaClass.simpleName} ${e.message ?: ""}").putLong("lastRun", System.currentTimeMillis()).apply()
+        } finally {
+            running.set(false)
+        }
+    }
+
+    /** Une passe : au plus [PER_RUN] activités (et le plafond du jour). Hors du fil principal. */
+    private fun pass(c: Context) {
         val p = prefs(c)
         if (!p.getBoolean("active", false)) return
         val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
         var today = if (p.getString("day", "") == day) p.getInt("dayCount", 0) else 0
-        val entries = runCatching { RemoteRides.merged(c, Rides.list(c)) }.getOrDefault(emptyList())
+        val entries = RemoteRides.merged(c, Rides.list(c))
         runCatching { SportProfile.update(c, entries.map { it.summary }) }
         val todo = pending(c, entries)
         if (todo.isEmpty()) { stop(c); return }
@@ -95,6 +111,9 @@ object EffortsSync {
             r.onSuccess { ef ->
                 SportProfile.rememberRaw(c, s.name, s.startMs, ef.curve, !ef.hasPower, ef.hrPeak, save = false)
                 done++
+                // Avancement visible à l'écran pendant la passe.
+                p.edit().putInt("doneTotal", p.getInt("doneTotal", 0) + 1).apply()
+                if (done % 10 == 0) SportProfile.flush(c)
             }
             r.onFailure { err ->
                 val m = err.message ?: "erreur"
@@ -106,7 +125,7 @@ object EffortsSync {
             if (error != null) break
         }
         SportProfile.flush(c)
-        p.edit().putString("day", day).putInt("dayCount", today).putInt("doneTotal", p.getInt("doneTotal", 0) + done)
+        p.edit().putString("day", day).putInt("dayCount", today)
             .putLong("lastRun", System.currentTimeMillis()).putString("error", error ?: if (today >= PER_DAY) "plafond du jour atteint, reprise demain" else null).apply()
         if (pending(c, entries).isEmpty()) stop(c)
     }
@@ -115,6 +134,7 @@ object EffortsSync {
 /** Tâche planifiée par [EffortsSync]. */
 class EffortsJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
+        Crash.install(applicationContext)
         thread(name = "spoor-efforts") {
             runCatching { EffortsSync.runOnce(applicationContext) }
             jobFinished(params, false)

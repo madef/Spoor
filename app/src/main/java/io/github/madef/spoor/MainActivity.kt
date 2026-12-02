@@ -27,6 +27,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Crash.install(this)
         settings = Settings(this)
         tab = savedInstanceState?.getInt("tab") ?: 0
 
