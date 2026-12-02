@@ -53,7 +53,7 @@ class SportProfileActivity : Activity() {
         override fun run() {
             if (isDestroyed) return
             if (EffortsSync.status(this@SportProfileActivity).active) {
-                entriesCache.let { if (it.isNotEmpty()) render() }
+                if (entriesCache.isNotEmpty() && System.currentTimeMillis() - EvolutionChart.lastTouchMs > 20_000) render()
                 main.postDelayed(this, 5_000)
             }
         }
@@ -107,8 +107,9 @@ class SportProfileActivity : Activity() {
             from, now,
             sorted.filter { !it.powerEst && it.curve.getOrElse(i20) { -1 } > 0 }.map { it.startMs to it.curve[i20] },
             (sorted.map { it.startMs } + now).mapNotNull { ms -> SportProfile.ftpEstimateAt(rec.values, ms)?.let { ms to it } },
-            SportProfile.defs(this, SportProfile.FTP),
+            SportProfile.defs(this, SportProfile.FTP), "W",
         ))
+        root.add(note("Touche le graphique : date, valeur de la sortie, estimation et valeur définie à ce moment."))
         root.add(note("Orange : FTP estimée jour après jour sur tes sorties passées (95 % du meilleur 20 min des 90 jours précédents, puissance mesurée seulement). Points : meilleur 20 min de chaque sortie. Pointillés : valeurs que tu as définies."))
         history(SportProfile.FTP, "W")
 
@@ -121,7 +122,7 @@ class SportProfileActivity : Activity() {
         root.add(evolution(
             from, now, hrPoints,
             (hrPoints.map { it.first }.sorted() + now).mapNotNull { ms -> SportProfile.hrMaxEstimateAt(rec, rides, ms)?.let { ms to it } },
-            SportProfile.defs(this, SportProfile.HR_MAX),
+            SportProfile.defs(this, SportProfile.HR_MAX), "bpm",
         ))
         root.add(note("Orange : FC max estimée (plus haute FC sur 5 s des 12 mois précédents, retenue seulement si une autre sortie s'en approche à 5 bpm près, pour écarter un pic de la ceinture ; FC max Strava pour les sorties dont le tracé n'est pas sur le téléphone). Points : FC max de chaque sortie."))
         history(SportProfile.HR_MAX, "bpm")
@@ -197,13 +198,14 @@ class SportProfileActivity : Activity() {
         if (onClick != null) { isClickable = true; setOnClickListener { onClick() } }
     }
 
-    private fun evolution(from: Long, to: Long, points: List<Pair<Long, Int>>, estimate: List<Pair<Long, Int>>, defs: List<SportProfile.Def>): EvolutionChart =
+    private fun evolution(from: Long, to: Long, points: List<Pair<Long, Int>>, estimate: List<Pair<Long, Int>>, defs: List<SportProfile.Def>, unit: String): EvolutionChart =
         EvolutionChart(this).apply {
             fromMs = from; toMs = to
             this.points = points
             this.estimate = estimate
             defined = defs
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(170)).apply { topMargin = dp(10) }
+            this.unit = unit
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(200)).apply { topMargin = dp(10) }
         }
 
     private fun history(key: String, unit: String) {

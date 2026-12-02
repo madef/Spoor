@@ -207,8 +207,15 @@ class EvolutionChart(context: Context) : View(context) {
     var estimate: List<Pair<Long, Int>> = emptyList()
     var defined: List<SportProfile.Def> = emptyList()
     var unit = ""
+    /** Date choisie au doigt (−1 = aucune). */
+    private var selMs = -1L
+    private var lastXOf: ((Long) -> Float)? = null
     private val d = resources.displayMetrics.density
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x8A, 0x5A, 0x2A) }
+    private val selDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SPOOR_ORANGE; style = Paint.Style.STROKE; strokeWidth = 2.5f * d }
+    private val cursor = Paint().apply { color = context.fg(0xB0); strokeWidth = 1.5f * d }
+    private val bubble = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SPOOR_ORANGE }
+    private val bubbleText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 12 * d; isFakeBoldText = true }
     private val est = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SPOOR_ORANGE; style = Paint.Style.STROKE; strokeWidth = 2.5f * d }
     private val def = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.fg(); style = Paint.Style.STROKE; strokeWidth = 2f * d; pathEffect = DashPathEffect(floatArrayOf(5 * d, 4 * d), 0f) }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.fg(); style = Paint.Style.STROKE; strokeWidth = 2f * d }
@@ -223,7 +230,8 @@ class EvolutionChart(context: Context) : View(context) {
         val pad = max(5.0, (hi - lo) * 0.15); lo -= pad; hi += pad
         val h = height - 14 * d; val w = width.toFloat(); val left = 30 * d
         val xOf = { ms: Long -> (left + (ms - fromMs).toDouble() / max(1L, toMs - fromMs) * (w - left)).toFloat() }
-        val yOf = { v: Double -> (h - (v - lo) / (hi - lo) * (h - 6 * d)).toFloat() }
+        val yOf = { v: Double -> (h - (v - lo) / (hi - lo) * (h - 28 * d)).toFloat() }
+        lastXOf = xOf
         for (k in 0..2) {
             val v = lo + (hi - lo) * (k + 0.5) / 3
             val y = yOf(v)
@@ -261,6 +269,45 @@ class EvolutionChart(context: Context) : View(context) {
             val tw = axis.measureText(label)
             c.drawText(label, min(max(left, xOf(ms) - tw / 2), w - tw), height - 2 * d, axis)
         }
+        // Valeurs à la date choisie au doigt.
+        if (selMs >= 0) {
+            val x = xOf(selMs)
+            c.drawLine(x, 24 * d, x, h, cursor)
+            val pt = vis.filter { it.first == selMs }.maxByOrNull { it.second }
+            pt?.let { c.drawCircle(x, yOf(it.second.toDouble()), 5 * d, selDot) }
+            val e = estimate.lastOrNull { it.first <= selMs }?.second
+            val df = defined.lastOrNull { it.ms <= selMs }?.value?.takeIf { it > 0 }
+            val label = listOfNotNull(
+                java.text.SimpleDateFormat("d MMM yy", Locale.FRANCE).format(java.util.Date(selMs)),
+                pt?.let { "sortie ${it.second}" }, e?.let { "est. $it" }, df?.let { "définie $it" },
+            ).joinToString(" · ") + if (unit.isNotEmpty()) " $unit" else ""
+            val tw = bubbleText.measureText(label)
+            val bx = min(max(0f, x - tw / 2 - 8 * d), w - tw - 16 * d)
+            c.drawRoundRect(RectF(bx, 0f, bx + tw + 16 * d, 20 * d), 6 * d, 6 * d, bubble)
+            c.drawText(label, bx + 8 * d, 14.5f * d, bubbleText)
+        }
+    }
+
+    companion object {
+        /** Dernier toucher, pour ne pas redessiner l'écran sous le doigt. */
+        @Volatile var lastTouchMs = 0L
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val xOf = lastXOf ?: return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                lastTouchMs = System.currentTimeMillis()
+                val vis = points.filter { it.first in fromMs..toMs }
+                // La sortie la plus proche du doigt ; sans sortie, la date sous le doigt.
+                selMs = vis.minByOrNull { kotlin.math.abs(xOf(it.first) - e.x) }?.first
+                    ?: (fromMs + ((e.x - 30 * d) / (width - 30 * d)).coerceIn(0f, 1f) * (toMs - fromMs)).toLong()
+                invalidate()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+        }
+        return true
     }
 }
 
