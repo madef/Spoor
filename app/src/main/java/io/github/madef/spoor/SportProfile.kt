@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
  *   une sortie utilise la valeur en vigueur à sa date).
  * - Estimations recalculées à partir de toutes les sorties dont le tracé est sur le téléphone :
  *   FTP = 95 % du meilleur 20 min des 90 jours précédents (puissance mesurée seulement) ;
- *   FC max = meilleure FC sur 5 s des 12 mois précédents (la FC max donnée par Strava sert pour
+ *   FC max = meilleure FC sur 5 s des 12 mois précédents, confirmée par une 2e sortie à 5 bpm près (la FC max donnée par Strava sert pour
  *   les sorties dont le tracé n'est pas téléchargé).
  *
  * Les meilleurs efforts de chaque sortie sont gardés dans files/analyse/records.json pour ne
@@ -54,7 +54,7 @@ object SportProfile {
     @Synchronized
     fun records(c: Context): MutableMap<String, Record> {
         cache?.let { return it }
-        val m = HashMap<String, Record>()
+        val m = java.util.concurrent.ConcurrentHashMap<String, Record>()
         runCatching {
             val o = JSONObject(recordsFile(c).readText())
             for (k in o.keys()) {
@@ -81,6 +81,14 @@ object SportProfile {
         records(c)[name] = Record(name, startMs, a.curve, a.powerEstimated, a.hrPeak5s ?: 0)
         saveRecords(c)
     }
+
+    /** Garde des meilleurs efforts lus ailleurs (flux Strava sans tracé). */
+    fun rememberRaw(c: Context, name: String, startMs: Long, curve: IntArray, powerEst: Boolean, hrPeak: Int, save: Boolean = true) {
+        records(c)[name] = Record(name, startMs, curve, powerEst, hrPeak)
+        if (save) saveRecords(c)
+    }
+
+    fun flush(c: Context) = saveRecords(c)
 
     /**
      * Analyse les sorties dont le GPX est sur le téléphone et qui ne sont pas encore dans les
@@ -112,9 +120,13 @@ object SportProfile {
     /** FC max estimée à la date [ms] : la plus haute des 12 mois précédents. */
     fun hrMaxEstimateAt(rec: Map<String, Record>, rides: List<RideSummary>, ms: Long): Int? {
         val from = ms - 365 * DAY
-        val a = rec.values.filter { it.startMs in from..ms && it.hrPeak > 0 }.maxOfOrNull { it.hrPeak }
-        val b = rides.filter { it.name !in rec && it.startMs in from..ms }.mapNotNull { it.maxHr }.filter { it in 90..230 }.maxOrNull()
-        return listOfNotNull(a, b).maxOrNull()
+        val a = rec.values.filter { it.startMs in from..ms && it.hrPeak in 90..230 }.map { it.hrPeak }
+        val b = rides.filter { it.name !in rec && it.startMs in from..ms }.mapNotNull { it.maxHr }.filter { it in 90..230 }
+        val all = (a + b).sortedDescending()
+        if (all.isEmpty()) return null
+        // Une valeur isolée (ceinture qui décroche) ne compte pas : il faut une 2e sortie à 5 bpm près.
+        for (k in 0 until all.size - 1) if (all[k] - all[k + 1] <= 5) return all[k]
+        return all.last()
     }
 
     /** FTP utilisée pour une sortie : celle définie à sa date, sinon l'estimation à sa date, sinon l'actuelle. */

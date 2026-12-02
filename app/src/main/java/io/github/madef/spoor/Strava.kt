@@ -307,6 +307,33 @@ class Strava(context: Context) {
         return GpxPoint.write(name, pts)
     }
 
+    /** Meilleurs efforts d'une activité, sans son tracé. */
+    class Efforts(val curve: IntArray, val hrPeak: Int, val hasPower: Boolean)
+
+    /**
+     * Meilleurs efforts de puissance et FC max (5 s) d'une activité, à partir des seuls flux
+     * temps, puissance, cardio et « en mouvement » : environ dix fois plus léger que le tracé
+     * complet, et marche aussi pour le home trainer (pas de GPS).
+     */
+    fun activityEfforts(id: String): Efforts {
+        val json = getJson("https://www.strava.com/api/v3/activities/$id/streams?keys=time,watts,heartrate,moving&key_by_type=true")
+        fun data(k: String) = json.optJSONObject(k)?.optJSONArray("data")
+        val time = data("time") ?: return Efforts(IntArray(RideAnalysis.DURATIONS.size) { -1 }, 0, false)
+        val w = data("watts"); val hr = data("heartrate"); val mv = data("moving")
+        val p = ArrayList<Double>(time.length()); val h = ArrayList<Double>(time.length())
+        for (i in 1 until time.length()) {
+            val dt = time.optLong(i) - time.optLong(i - 1)
+            if (dt <= 0 || dt > 10) continue
+            if (mv != null && !mv.optBoolean(i, true)) continue
+            val pw = w?.optDouble(i)?.takeIf { !it.isNaN() } ?: 0.0
+            val hv = hr?.optDouble(i)?.takeIf { !it.isNaN() } ?: 0.0
+            repeat(dt.toInt()) { p += pw; h += hv }
+        }
+        val curve = if (w != null) RideAnalysis.bests(p.toDoubleArray()) else IntArray(RideAnalysis.DURATIONS.size) { -1 }
+        val peak = if (hr != null) RideAnalysis.bestAvg(h.toDoubleArray(), 5).coerceAtLeast(0) else 0
+        return Efforts(curve, peak, w != null)
+    }
+
     companion object {
         /** Décode une polyline Google/Strava en latitudes et longitudes. */
         fun decodePolyline(s: String): Pair<DoubleArray, DoubleArray> {

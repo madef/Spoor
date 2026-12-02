@@ -25,8 +25,7 @@ class SportProfileActivity : Activity() {
     private lateinit var root: LinearLayout
     private var rides: List<RideSummary> = emptyList()
     private var spanDays = 365
-    @Volatile private var downloading = false
-    private val status by lazy { text("", 13f).apply { alpha = 0.7f } }
+    private var entriesCache: List<RemoteRides.Entry> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,14 +36,11 @@ class SportProfileActivity : Activity() {
         refresh()
     }
 
-    override fun onDestroy() {
-        downloading = false
-        super.onDestroy()
-    }
-
     private fun refresh() {
         thread {
-            val all = runCatching { RemoteRides.merged(this, Rides.list(this)).map { it.summary } }.getOrDefault(emptyList())
+            val merged = runCatching { RemoteRides.merged(this, Rides.list(this)) }.getOrDefault(emptyList())
+            entriesCache = merged
+            val all = merged.map { it.summary }
             SportProfile.update(this, all) { done, todo ->
                 if (todo > 0) main.post { if (!isDestroyed) { root.removeAllViews(); root.add(text("Analyse des sorties… $done / $todo", 15f)) } }
             }
@@ -98,21 +94,29 @@ class SportProfileActivity : Activity() {
             (hrPoints.map { it.first }.sorted() + now).mapNotNull { ms -> SportProfile.hrMaxEstimateAt(rec, rides, ms)?.let { ms to it } },
             SportProfile.defs(this, SportProfile.HR_MAX),
         ))
-        root.add(note("Orange : FC max estimée (plus haute FC sur 5 s des 12 mois précédents, ce qui écarte un pic isolé de la ceinture ; FC max Strava pour les sorties dont le tracé n'est pas sur le téléphone). Points : FC max de chaque sortie."))
+        root.add(note("Orange : FC max estimée (plus haute FC sur 5 s des 12 mois précédents, retenue seulement si une autre sortie s'en approche à 5 bpm près, pour écarter un pic de la ceinture ; FC max Strava pour les sorties dont le tracé n'est pas sur le téléphone). Points : FC max de chaque sortie."))
         history(SportProfile.HR_MAX, "bpm")
 
         // ---- Données analysées
         root.add(section("SORTIES ANALYSÉES"))
         val local = rides.count { Rides.file(this, it.name) != null }
-        val remote = rides.filter { Rides.file(this, it.name) == null && (it.name.startsWith("strava-") || it.name.startsWith("komoot-")) }
-        root.add(text("$local sorties sur ${rides.size} ont leur tracé sur le téléphone.", 15f))
-        if (remote.isNotEmpty()) {
-            root.add(note("Les autres viennent de Strava ou Komoot sans leur tracé complet. Les télécharger affine les estimations (meilleurs efforts de puissance). Strava limite à environ 100 tracés par quart d'heure et 1 000 par jour : relance plus tard si ça s'arrête."))
-            root.add(status)
-            root.add(button(if (downloading) "Arrêter le téléchargement" else "Télécharger les ${remote.size} tracés manquants") {
-                if (downloading) downloading = false else download(remote.sortedByDescending { it.startMs })
+        root.add(text("${rec.size} sorties analysées sur ${rides.size} ($local avec leur tracé sur le téléphone).", 15f))
+        val entries = entriesCache
+        val todo = EffortsSync.pending(this, entries)
+        val st = EffortsSync.status(this)
+        if (todo.isNotEmpty() || st.active) {
+            root.add(note("Pour les autres activités Strava, Spoor lit seulement la puissance et le cardio (pas le tracé, rien n'est gardé à part les meilleurs efforts). Strava limite le nombre de lectures : ${EffortsSync.PER_RUN} activités par quart d'heure au plus, ${EffortsSync.PER_DAY} par jour, en Wi-Fi, en tâche de fond jusqu'à la fin. Les tours Komoot n'ont ni puissance ni cardio : ils ne comptent pas."))
+            val f = SimpleDateFormat("HH:mm", Locale.FRANCE)
+            root.add(text(listOfNotNull(
+                "Reste ${todo.size} activité" + (if (todo.size > 1) "s" else "") + " Strava à lire" + if (todo.isNotEmpty()) " (≈ ${Math.max(1, (todo.size + EffortsSync.PER_DAY - 1) / EffortsSync.PER_DAY)} j)" else "",
+                if (st.active) "En cours en tâche de fond" + (if (st.lastRunMs > 0) ", dernière passe à ${f.format(java.util.Date(st.lastRunMs))}" else ", première passe dans la minute (Wi-Fi)") else null,
+                st.error?.let { "Note : $it" },
+            ).joinToString(". ") + ".", 13f).apply { alpha = 0.8f })
+            root.add(button(if (st.active) "Arrêter la lecture en tâche de fond" else "Lire les ${todo.size} activités Strava en tâche de fond") {
+                if (st.active) EffortsSync.stop(this) else EffortsSync.start(this)
                 render()
             })
+            if (st.active) root.add(button("Actualiser") { refresh() })
         }
     }
 
@@ -202,31 +206,6 @@ class SportProfileActivity : Activity() {
             .setNegativeButton("Annuler", null)
         if (SportProfile.current(this, key) != null) b.setNeutralButton("Utiliser l'estimation") { _, _ -> SportProfile.define(this, key, 0); render() }
         b.show()
-    }
-
-    /** Télécharge les tracés Strava/Komoot manquants, un par un, puis les analyse. */
-    private fun download(list: List<RideSummary>) {
-        downloading = true
-        val titles = runCatching { RemoteRides.merged(this, Rides.list(this)).associate { it.summary.name to it.title } }.getOrDefault(emptyMap())
-        thread {
-            var done = 0
-            var error: String? = null
-            for (s in list) {
-                if (!downloading) break
-                main.post { if (!isDestroyed) status.text = "Téléchargement $done / ${list.size}…" }
-                val r = runCatching { RemoteRides.download(this, s, titles[s.name]) }
-                if (r.isFailure) { error = r.exceptionOrNull()?.message; break }
-                done++
-                if (done % 10 == 0) runCatching { SportProfile.update(this, rides) }
-            }
-            downloading = false
-            runCatching { SportProfile.update(this, rides) }
-            main.post {
-                if (isDestroyed) return@post
-                render()
-                status.text = "$done tracés téléchargés" + (error?.let { ". Arrêt : $it" } ?: ".")
-            }
-        }
     }
 
     private fun note(v: String) = text(v, 12f).apply { alpha = 0.6f }
