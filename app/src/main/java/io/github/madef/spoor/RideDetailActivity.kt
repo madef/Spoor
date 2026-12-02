@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -704,7 +705,12 @@ class RideDetailActivity : Activity() {
             setSelection(bikeNames.indexOf(s.bike) + 1)
         }
         form.add(text("Vélo", 14f)); form.add(bike)
-        val onStrava = entry?.stravaId != null
+        val stravaId = entry?.stravaId
+        val strava = Strava(this)
+        val pushStrava = if (stravaId != null && strava.connected) CheckBox(this).apply {
+            text = "Mettre aussi à jour sur Strava (nom, type, vélo s'il vient de Strava)"
+            isChecked = true
+        }.also { form.add(it) } else null
         AlertDialog.Builder(this)
             .setTitle("Modifier la sortie")
             .setView(ScrollView(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(form) })
@@ -712,14 +718,22 @@ class RideDetailActivity : Activity() {
                 val newBike = bikeNames.getOrNull(bike.selectedItemPosition - 1)
                 val newSport = BikeType.entries.getOrNull(sport.selectedItemPosition - 1)
                 val newTitle = name.text.toString().trim().ifBlank { null }
-                if (newBike == s.bike && newSport == s.sport && newTitle == s.title) return@setPositiveButton
+                val toStrava = pushStrava?.isChecked == true
+                val changed = newBike != s.bike || newSport != s.sport || newTitle != s.title
+                if (!changed && !toStrava) return@setPositiveButton
                 val bikeChanged = newBike != s.bike
+                val edited = s.copy(bike = newBike, sport = newSport, title = newTitle)
                 thread {
-                    val ok = runCatching { Rides.edit(this, s.name, newBike, newTitle, newSport) }.isSuccess
+                    val ok = !changed || runCatching { Rides.edit(this, s.name, newBike, newTitle, newSport) }.isSuccess
                     if (bikeChanged) TrackCache.forget(s.name)
+                    val stravaMsg = if (!toStrava || stravaId == null) null else runCatching {
+                        val b = bikes.firstOrNull { it.name == newBike }
+                        strava.updateActivity(stravaId, RideNames.of(settings, edited), newSport ?: b?.type, b)
+                    }.fold({ "mise à jour sur Strava" }, { "Strava : ${it.message}" })
                     main.post {
                         if (isDestroyed) return@post
-                        toast(if (!ok) "Modification impossible" else if (onStrava) "Sortie modifiée dans Spoor (pas sur Strava)" else "Sortie modifiée")
+                        val local = if (!ok) "Modification impossible" else if (changed) "Sortie modifiée" else "Sortie inchangée"
+                        toast(local + (stravaMsg?.let { ", $it" } ?: if (stravaId != null) " (pas sur Strava)" else ""))
                         recreate()
                     }
                 }

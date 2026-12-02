@@ -134,6 +134,7 @@ class Strava(context: Context) {
                 if (gearWeight > 3) gearWeight else old?.weightKg ?: 10.0,
                 old?.wheelMm ?: 2150,
                 old?.sensors ?: emptySet(),
+                old?.designation ?: "",
             )
             if (existing >= 0) bikes[existing] = bike else bikes += bike
             count++
@@ -163,6 +164,28 @@ class Strava(context: Context) {
             out.writeBytes("\r\n--$boundary--\r\n")
         }
         return JSONObject(read(conn)).optString("id_str", "?")
+    }
+
+    /**
+     * Met à jour une activité déjà sur Strava : nom, type de sport et vélo (seulement si le vélo
+     * vient de Strava). Demande l'autorisation activity:write.
+     */
+    fun updateActivity(id: String, name: String, sport: BikeType?, bike: Bike?) {
+        val params = linkedMapOf("name" to name)
+        if (sport != null) params["sport_type"] = when (sport) {
+            BikeType.GRAVEL -> "GravelRide"
+            BikeType.MTB -> "MountainBikeRide"
+            else -> "Ride"
+        }
+        if (bike != null && bike.id.startsWith("strava:")) params["gear_id"] = bike.id.removePrefix("strava:")
+        val conn = URL("https://www.strava.com/api/v3/activities/$id").openConnection() as HttpURLConnection
+        conn.requestMethod = "PUT"
+        conn.doOutput = true
+        conn.setRequestProperty("Authorization", "Bearer " + token())
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        val body = params.entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" }
+        conn.outputStream.use { it.write(body.toByteArray()) }
+        read(conn)
     }
 
     private fun getJson(url: String): JSONObject {
