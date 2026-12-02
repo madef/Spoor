@@ -22,7 +22,7 @@ import kotlin.concurrent.thread
 object EffortsSync {
     private const val JOB_PERIODIC = 4710
     private const val JOB_NOW = 4711
-    const val PER_RUN = 45
+    const val PER_RUN = 50
     const val PER_DAY = 850
 
     private fun prefs(c: Context) = c.getSharedPreferences("efforts", Context.MODE_PRIVATE)
