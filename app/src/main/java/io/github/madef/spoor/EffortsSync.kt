@@ -16,7 +16,7 @@ import kotlin.concurrent.thread
  * le tracé n'est pas sur le téléphone, pour les estimations du profil sportif.
  *
  * Strava limite la lecture à environ 100 requêtes par quart d'heure et 1 000 par jour : on en
- * fait au plus [PER_RUN] tous les quarts d'heure et [PER_DAY] par jour, en Wi-Fi, jusqu'à ce que
+ * fait au plus [PER_RUN] tous les quarts d'heure et [PER_DAY] par jour (en Wi-Fi seulement si on le demande), jusqu'à ce que
  * tout soit lu. Rien n'est gardé à part les meilleurs efforts (quelques dizaines d'octets par sortie).
  */
 object EffortsSync {
@@ -27,17 +27,25 @@ object EffortsSync {
 
     private fun prefs(c: Context) = c.getSharedPreferences("efforts", Context.MODE_PRIVATE)
 
+    /** Lire seulement en Wi-Fi (sinon aussi en données mobiles). */
+    fun wifiOnly(c: Context) = prefs(c).getBoolean("wifiOnly", false)
+    fun setWifiOnly(c: Context, v: Boolean) {
+        prefs(c).edit().putBoolean("wifiOnly", v).apply()
+        if (prefs(c).getBoolean("active", false)) start(c)
+    }
+
     fun start(c: Context) {
+        val net = if (wifiOnly(c)) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY
         prefs(c).edit().putBoolean("active", true).putString("error", null).apply()
         val js = c.getSystemService(JobScheduler::class.java)
         val cn = ComponentName(c, EffortsJob::class.java)
         js.schedule(JobInfo.Builder(JOB_PERIODIC, cn)
             .setPeriodic(15 * 60_000L)
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+            .setRequiredNetworkType(net)
             .setPersisted(true)
             .build())
         js.schedule(JobInfo.Builder(JOB_NOW, cn)
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+            .setRequiredNetworkType(net)
             .setOverrideDeadline(60_000)
             .build())
     }

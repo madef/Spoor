@@ -105,11 +105,11 @@ class SportProfileActivity : Activity() {
         val todo = EffortsSync.pending(this, entries)
         val st = EffortsSync.status(this)
         if (todo.isNotEmpty() || st.active) {
-            root.add(note("Pour les autres activités Strava, Spoor lit seulement la puissance et le cardio (pas le tracé, rien n'est gardé à part les meilleurs efforts). Strava limite le nombre de lectures : ${EffortsSync.PER_RUN} activités par quart d'heure au plus, ${EffortsSync.PER_DAY} par jour, en Wi-Fi, en tâche de fond jusqu'à la fin. Les tours Komoot n'ont ni puissance ni cardio : ils ne comptent pas."))
+            root.add(note("Pour les autres activités Strava, Spoor lit seulement la puissance et le cardio (pas le tracé, rien n'est gardé à part les meilleurs efforts). Strava limite le nombre de lectures : ${EffortsSync.PER_RUN} activités par quart d'heure au plus, ${EffortsSync.PER_DAY} par jour, en tâche de fond jusqu'à la fin. Les tours Komoot n'ont ni puissance ni cardio : ils ne comptent pas."))
             val f = SimpleDateFormat("HH:mm", Locale.FRANCE)
             root.add(text(listOfNotNull(
                 "Reste ${todo.size} activité" + (if (todo.size > 1) "s" else "") + " Strava à lire" + if (todo.isNotEmpty()) " (≈ ${Math.max(1, (todo.size + EffortsSync.PER_DAY - 1) / EffortsSync.PER_DAY)} j)" else "",
-                if (st.active) "En cours en tâche de fond" + (if (st.lastRunMs > 0) ", dernière passe à ${f.format(java.util.Date(st.lastRunMs))}" else ", première passe dans la minute (Wi-Fi)") else null,
+                if (st.active) "En cours en tâche de fond" + (if (st.lastRunMs > 0) ", dernière passe à ${f.format(java.util.Date(st.lastRunMs))}" else ", première passe dans la minute") else null,
                 st.error?.let { "Note : $it" },
             ).joinToString(". ") + ".", 13f).apply { alpha = 0.8f })
             root.add(button(if (st.active) "Arrêter la lecture en tâche de fond" else "Lire les ${todo.size} activités Strava en tâche de fond") {
@@ -117,6 +117,11 @@ class SportProfileActivity : Activity() {
                 render()
             })
             if (st.active) root.add(button("Actualiser") { refresh() })
+            root.add(android.widget.CheckBox(this).apply {
+                text = "Lire en Wi-Fi uniquement (environ 150 à 200 Mo en tout)"
+                isChecked = EffortsSync.wifiOnly(this@SportProfileActivity)
+                setOnCheckedChangeListener { _, v -> EffortsSync.setWifiOnly(this@SportProfileActivity, v) }
+            })
         }
     }
 

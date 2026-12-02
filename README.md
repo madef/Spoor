@@ -25,7 +25,7 @@
 | Rides: search and distance range | Built, not yet validated |
 | Rides: bar chart per week, month or year (tap a bar to pick the period, ‹ › move one bar and cross into the next year, tap the year to pick one), list filtered to that period | Built, not yet validated |
 | Ride analysis behind 5 big icons: Overview (highlights, speed, stops), Power (normalized, intensity, load, kJ, best efforts vs the year, 7 zones, cadence), Heart (5 zones, drift), Elevation (detected climbs, VAM), Weather; cursor shared with the map | Built, not yet validated |
-| Rider profile: FTP and max HR, user-defined (with history) and always estimated from all rides, evolution chart; background reading of power and heart rate from Strava activities (50 per 15 min, 850 per day, Wi-Fi) | Built, not yet validated |
+| Rider profile: FTP and max HR, user-defined (with history) and always estimated from all rides, evolution chart; background reading of power and heart rate from Strava activities (50 per 15 min, 850 per day, optional Wi-Fi only) | Built, not yet validated |
 | Ride weather (Open-Meteo: observed, old rides included; forecast saved at the start): head/cross/tail wind on the map, temperature, wind chill, gusts, rain, estimated wind cost | Built, not yet validated |
 | Turn-by-turn navigation and offline maps | In progress on a separate branch (see below) |
 
