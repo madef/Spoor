@@ -58,6 +58,11 @@ class Settings(context: Context) {
         get() = prefs.getInt("weatherSpeedKmh", 22)
         set(v) = prefs.edit().putInt("weatherSpeedKmh", v).apply()
 
+    /** Gestes du capteur de proximité coupés pendant la sortie (sauf en mode pluie, où ils restent la seule commande). */
+    var proximityOff: Boolean
+        get() = prefs.getBoolean("proximityOff", false)
+        set(v) = prefs.edit().putBoolean("proximityOff", v).apply()
+
     /** Rallumer l'écran sur un geste quand il est éteint. */
     var wakeOnGesture: Boolean
         get() = prefs.getBoolean("wakeOnGesture", true)

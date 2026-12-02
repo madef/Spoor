@@ -207,6 +207,11 @@ class RideActivity : Activity() {
             FullMenuView.Tile(R.drawable.ic_gear, "Réglages") { go(SettingsActivity::class.java) },
             FullMenuView.Tile(R.drawable.ic_eye, "Éco", "Écran noir") { fullMenu.close(); setEco(true) },
             FullMenuView.Tile(R.drawable.ic_rain, "Pluie", "Bloquer le tactile") { fullMenu.close(); setLocked(true) },
+            FullMenuView.Tile(R.drawable.ic_hand, "Proximité", if (settings.proximityOff) "Coupée · appui : réactiver" else "Active · appui : couper") {
+                settings.proximityOff = !settings.proximityOff
+                Hub.log(if (settings.proximityOff) "Gestes de proximité coupés (tactile actif)" else "Gestes de proximité réactivés")
+                openFullMenu()
+            },
         )
         if (Navigator.active) t += FullMenuView.Tile(R.drawable.ic_nav_off, "Arrêter le guidage") {
             Navigator.stop(); Routes(this).activeId = null; fullMenu.close(); view.invalidate()
@@ -373,7 +378,8 @@ class RideActivity : Activity() {
     companion object {
         const val EXTRA_SIMULATE = "simulate"
         /** Mode pluie gardé si l'écran de sortie est recréé pendant la sortie. */
-        private var rainLock = false
+        @Volatile var rainLock = false
+            private set
         private const val DOUBLE_VOLUME_MS = 400L
         private const val DOUBLE_TAP_MS = 350L
         private val ZOOMS = doubleArrayOf(300.0, 600.0, 1200.0, 2500.0)

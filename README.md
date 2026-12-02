@@ -50,6 +50,7 @@ The proximity sensor (top of the screen) is read by a foreground service, also w
 | Hand held (≥ 1.2 s) | Ride menu | Ride menu |
 
 - The phone vibrates on each gesture. Durations are adjustable in **Réglages** (settings). On the first test the double pass showed up in the log but its effect was not noticeable; its timing may still change.
+- **Proximity off**: the **Proximity** tile of the full menu (touch) turns the proximity sensor gestures off while touch is active; the choice is kept across rides. In rain mode the gestures come back on their own (they are then the only control besides the volume keys).
 - **Rain mode**: touch is active by default; a **double tap** on the screen opens the quick menu. In rain, the **Rain mode** entry (rain icon) of the quick menu or the full menu blocks touch so drops trigger nothing; **Unlock touch** in the quick menu (hand held on the sensor, or double press / long press on a volume key) ends it. System gestures (home, notifications) stay active: a regular app cannot block them.
 - **Volume down, long press**, or **double press on a volume key** (within 0.4 s, also in rain mode): opens the quick ride menu. A single press still zooms the map; on a double press the first zoom is cancelled. Not tested on a phone yet.
 - With the screen off, a gesture turns the screen on and shows Spoor over the lock screen (on Android 14+, allow "full screen notifications" in **Réglages → Autorisations Android**).

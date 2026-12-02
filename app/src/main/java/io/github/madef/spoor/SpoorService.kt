@@ -319,6 +319,8 @@ class SpoorService : Service(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     private fun onGesture(g: Gesture, detail: String) {
+        // Gestes coupés depuis le menu de sortie, sauf en mode pluie (le tactile est alors bloqué).
+        if (settings.proximityOff && !RideActivity.rainLock) { Hub.log("Geste ignoré (proximité coupée) : ${g.label}"); return }
         vibrate(g)
         Hub.lastGesture = "${g.label} à ${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE).format(java.util.Date())}"
         Hub.notifyData()
