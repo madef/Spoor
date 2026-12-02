@@ -34,6 +34,7 @@
     <!-- Mise à jour automatique depuis GitHub. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Rallumer l'écran depuis le service (à accorder à la main depuis Android 14). -->

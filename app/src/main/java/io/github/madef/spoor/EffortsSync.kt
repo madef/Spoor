@@ -36,7 +36,6 @@ object EffortsSync {
 
     fun start(c: Context) {
         val net = if (wifiOnly(c)) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY
-        prefs(c).edit().putBoolean("active", true).putString("error", null).apply()
         val js = c.getSystemService(JobScheduler::class.java)
         val cn = ComponentName(c, EffortsJob::class.java)
         js.schedule(JobInfo.Builder(JOB_PERIODIC, cn)
@@ -48,6 +47,8 @@ object EffortsSync {
             .setRequiredNetworkType(net)
             .setOverrideDeadline(60_000)
             .build())
+        // Actif seulement une fois la planification acceptée par Android.
+        prefs(c).edit().putBoolean("active", true).putString("error", null).apply()
     }
 
     fun stop(c: Context) {
