@@ -350,6 +350,13 @@ class Routes(context: Context) {
         return e
     }
 
+    /** Date d'import (ms) : l'horodatage d'un identifiant « r<ms> », sinon la date du fichier GPX ; 0 si inconnue. */
+    fun createdAt(id: String): Long {
+        val fileId = id.removeSuffix("-inv")
+        fileId.removePrefix("r").takeIf { fileId.startsWith("r") }?.toLongOrNull()?.let { return it }
+        return File(dir, "$fileId.gpx").lastModified()
+    }
+
     fun load(id: String): Route? {
         val entry = list().firstOrNull { it.id == id }
         val fileId = id.removeSuffix("-inv")

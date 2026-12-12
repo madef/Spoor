@@ -32,6 +32,7 @@ class RoutesActivity : Activity() {
     private lateinit var list: LinearLayout
     private lateinit var chips: LinearLayout
     private lateinit var status: TextView
+    private lateinit var sortLabel: TextView
     private val main = Handler(Looper.getMainLooper())
     private var entries: List<RemoteRoutes.Entry> = emptyList()
     private var filter = ListFilter()
@@ -52,6 +53,12 @@ class RoutesActivity : Activity() {
         root.add(top)
         chips = root.add(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }) as LinearLayout
         root.add(filterBar("Rechercher un nom, un lieu") { filter = it; shown = PAGE; render() })
+        sortLabel = root.add(text("", 15f).apply {
+            setTextColor(SPOOR_ORANGE)
+            setPadding(0, dp(4), 0, dp(10))
+            setOnClickListener { chooseSort() }
+        }) as TextView
+        updateSortLabel()
         status = root.add(text("", 14f)) as TextView
         list = root.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
         setContentView(ScrollView(this).apply { addView(root) })
@@ -85,6 +92,26 @@ class RoutesActivity : Activity() {
                 render()
             }
         }
+    }
+
+    private fun updateSortLabel() { sortLabel.text = "Trier : ${RemoteRoutes.sort(this).label} ▾" }
+
+    /** Choix du tri, gardé d'une ouverture à l'autre ; les favoris restent en tête. */
+    private fun chooseSort() {
+        val all = RemoteRoutes.Sort.values()
+        val current = RemoteRoutes.sort(this)
+        AlertDialog.Builder(this)
+            .setTitle("Trier les itinéraires")
+            .setSingleChoiceItems(all.map { it.label }.toTypedArray(), all.indexOf(current)) { d, i ->
+                RemoteRoutes.setSort(this, all[i])
+                entries = RemoteRoutes.sorted(entries, all[i])
+                shown = PAGE
+                updateSortLabel()
+                render()
+                d.dismiss()
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
     }
 
     private fun renderChips() {
