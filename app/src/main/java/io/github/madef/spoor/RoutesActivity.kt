@@ -340,6 +340,9 @@ class RouteActivity : Activity() {
                 text = if (now) "★ Retirer des favoris" else "☆ Ajouter aux favoris"
             }
         })
+        root.add(button("Ouvrir dans l'atelier GPX") {
+            startActivity(Intent(this, GpxWorkshopActivity::class.java).putExtra(GpxWorkshopActivity.EXTRA_ROUTE_ID, id))
+        })
         root.add(button("Météo du parcours") {
             startActivity(Intent(this, WeatherActivity::class.java)
                 .putExtra(WeatherActivity.EXTRA_KEY, "route:$id").putExtra(WeatherActivity.EXTRA_NAME, entry.name))

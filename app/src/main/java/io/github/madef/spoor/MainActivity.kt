@@ -64,6 +64,7 @@ class MainActivity : Activity() {
         addTiles(grid, listOf(
             HomeTile(R.drawable.ic_offline, { "Cartes hors ligne" }, { mapsStatus() }) { startActivity(Intent(this, MapsActivity::class.java)) },
             HomeTile(R.drawable.ic_tiles, { "Profils d'écran" }, { "Utilisé : " + settings.activeProfile.name }) { startActivity(Intent(this, ProfilesActivity::class.java)) },
+            HomeTile(R.drawable.ic_route, { "Atelier GPX" }, { "Fusionner, découper, comparer" }) { startActivity(Intent(this, GpxWorkshopActivity::class.java)) },
             HomeTile(R.drawable.ic_sensor, { "Capteurs" }, { sensorsStatus() }) { startActivity(Intent(this, SensorsActivity::class.java)) },
             HomeTile(R.drawable.ic_bike, { "Vélos et cycliste" }, { settings.bikes.size.let { n -> if (n == 0) "Aucun vélo" else "$n vélo" + (if (n > 1) "s" else "") } }) { startActivity(Intent(this, BikesActivity::class.java)) },
             HomeTile(R.drawable.ic_tab_heart, { "Profil sportif" }, { sportStatus() }) { startActivity(Intent(this, SportProfileActivity::class.java)) },
@@ -289,6 +290,9 @@ class MainActivity : Activity() {
         }
         routesBox.add(link(if (all.isEmpty()) "Importer un itinéraire ›" else "Tous les itinéraires (${all.size}) ›") {
             startActivity(Intent(this, RoutesActivity::class.java))
+        })
+        routesBox.add(link("Atelier GPX : fusionner, découper, comparer ›") {
+            startActivity(Intent(this, GpxWorkshopActivity::class.java))
         })
     }
 

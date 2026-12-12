@@ -305,6 +305,14 @@ class TrackMapView(context: Context, private val interactive: Boolean) : android
     /** Étiquettes posées sur la trace : (indice du point, texte). */
     var labels: List<Pair<Int, String>> = emptyList()
         set(v) { field = v; invalidate() }
+    /** Autres tracés, d'une couleur chacun, dessinés dans le cadre de [track] (atelier GPX). */
+    class Overlay(val track: RideTrack, val color: Int, val widthDp: Float = 4f)
+    var overlays: List<Overlay> = emptyList()
+        set(v) { field = v; overlayXY = null; invalidate() }
+    /** Faux : [track] ne sert que de cadre (étendue de tous les tracés) et n'est pas dessiné. */
+    var showMain = true
+    private var overlayXY: List<Pair<DoubleArray, DoubleArray>>? = null
+
     /** Direction d'où vient le vent (degrés) et texte affiché à côté de la flèche ; NaN = rien. */
     var windFromDeg = Double.NaN
     var windText = ""
@@ -363,6 +371,7 @@ class TrackMapView(context: Context, private val interactive: Boolean) : android
                 p = j; j += step
             }
         }
+        if (!showMain) { drawOverlays(c, t); drawLabels(c, t); drawScale(c); return }
         val path = Path()
         path.moveTo(sx(0, t), sy(0, t))
         var i = step
@@ -385,6 +394,7 @@ class TrackMapView(context: Context, private val interactive: Boolean) : android
         val end = t.size - 1
         dot.color = Color.WHITE
         c.drawRect(sx(end, t) - 5 * d, sy(end, t) - 5 * d, sx(end, t) + 5 * d, sy(end, t) + 5 * d, dot)
+        drawOverlays(c, t)
         if (selected in 0 until t.size) {
             line.color = Color.WHITE; line.strokeWidth = 3 * d
             c.drawCircle(sx(selected, t), sy(selected, t), 9 * d, line)
@@ -396,6 +406,39 @@ class TrackMapView(context: Context, private val interactive: Boolean) : android
             c.drawText("Pas de carte hors ligne pour cette région", 10 * d, 18 * d, label)
         }
         drawScale(c)
+    }
+
+    private fun drawOverlays(c: Canvas, t: RideTrack) {
+        if (overlays.isEmpty()) return
+        val xy = overlayXY ?: overlays.map { o ->
+            val ox = DoubleArray(o.track.size); val oy = DoubleArray(o.track.size)
+            for (k in 0 until o.track.size) { val (a, b) = Geo.toXY(t.lat0, t.lon0, o.track.lat[k], o.track.lon[k]); ox[k] = a; oy[k] = b }
+            ox to oy
+        }.also { overlayXY = it }
+        fun px(x: Double) = (width / 2 + (x - cx) / mpp).toFloat()
+        fun py(y: Double) = (height / 2 - (y - cy) / mpp).toFloat()
+        for ((n, o) in overlays.withIndex()) {
+            val (ox, oy) = xy[n]
+            if (ox.isEmpty()) continue
+            val st = max(1, ox.size / 4000)
+            val path = Path()
+            path.moveTo(px(ox[0]), py(oy[0]))
+            var k = st
+            while (k < ox.size) { path.lineTo(px(ox[k]), py(oy[k])); k += st }
+            path.lineTo(px(ox[ox.size - 1]), py(oy[oy.size - 1]))
+            line.color = Color.BLACK; line.strokeWidth = (o.widthDp + 3) * d
+            c.drawPath(path, line)
+            line.color = o.color; line.strokeWidth = o.widthDp * d
+            c.drawPath(path, line)
+            dot.color = o.color
+            c.drawCircle(px(ox[0]), py(oy[0]), 5 * d, dot)
+            val e = ox.size - 1
+            c.drawRect(px(ox[e]) - 4 * d, py(oy[e]) - 4 * d, px(ox[e]) + 4 * d, py(oy[e]) + 4 * d, dot)
+        }
+        if (selected in 0 until t.size && !showMain) {
+            line.color = Color.WHITE; line.strokeWidth = 3 * d
+            c.drawCircle(sx(selected, t), sy(selected, t), 9 * d, line)
+        }
     }
 
     private val pill = Paint(Paint.ANTI_ALIAS_FLAG)

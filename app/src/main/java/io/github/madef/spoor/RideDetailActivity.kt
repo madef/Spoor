@@ -180,6 +180,11 @@ class RideDetailActivity : Activity() {
         e.komootId?.let { id -> content.add(button("Ouvrir dans Komoot") { open("https://www.komoot.com/tour/$id") }) }
         if (!e.remoteOnly && Rides.file(this, s.name) != null) content.add(button("Modifier la sortie") { editRide(s) })
         content.add(button("Partager le GPX") { share(s) })
+        content.add(button("Ouvrir dans l'atelier GPX") {
+            if (Rides.file(this, s.name) == null) return@button toast("Fichier GPX introuvable")
+            startActivity(Intent(this, GpxWorkshopActivity::class.java).putExtra(GpxWorkshopActivity.EXTRA_RIDE, s.name)
+                .putExtra(GpxWorkshopActivity.EXTRA_TITLE, RideNames.of(Settings(this), s, e.title.takeIf { e.remoteOnly })))
+        })
         content.add(button(if (e.remoteOnly) "Retirer de la liste" else "Supprimer") { confirmDelete(s) })
     }
 

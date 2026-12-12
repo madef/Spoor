@@ -105,6 +105,40 @@
         </activity>
 
         <activity
+            android:name=".GpxWorkshopActivity"
+            android:exported="true"
+            android:label="Atelier GPX"
+            android:launchMode="singleTop"
+            android:parentActivityName=".MainActivity">
+            <!-- Partager un ou plusieurs GPX vers l'atelier (en plus de « Itinéraires »). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/gpx+xml" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".GpxCutActivity"
+            android:exported="false"
+            android:label="Découper"
+            android:parentActivityName=".GpxWorkshopActivity" />
+
+        <activity
+            android:name=".GpxCompareActivity"
+            android:exported="false"
+            android:label="Comparer"
+            android:parentActivityName=".GpxWorkshopActivity" />
+
+        <activity
+            android:name=".GpxResultActivity"
+            android:exported="false"
+            android:label="Résultat"
+            android:parentActivityName=".GpxWorkshopActivity" />
+
+        <activity
             android:name=".RouteActivity"
             android:exported="false"
             android:label="Itinéraire"
