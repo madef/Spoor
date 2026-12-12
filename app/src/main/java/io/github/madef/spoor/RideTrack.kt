@@ -533,6 +533,8 @@ class TrackMapView(context: Context, private val interactive: Boolean) : android
 
     override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
         if (!interactive) return super.onTouchEvent(e)
+        // Dans une page qui défile, la carte garde le doigt : glisser déplace la carte, pincer zoome.
+        if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) parent?.requestDisallowInterceptTouchEvent(true)
         scaler.onTouchEvent(e)
         if (!scaler.isInProgress) gestures.onTouchEvent(e)
         return true

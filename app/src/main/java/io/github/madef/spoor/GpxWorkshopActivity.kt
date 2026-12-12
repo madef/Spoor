@@ -65,7 +65,8 @@ class GpxWorkshopActivity : Activity() {
         val root = column()
         root.add(text("Charge des GPX du téléphone, des itinéraires ou des sorties, puis fusionne, découpe ou compare. Rien n'est ajouté à tes itinéraires ou sorties sans ton accord.", 14f).apply { alpha = 0.7f })
         map = TrackMapView(this, interactive = true).apply { showMain = false }
-        root.addView(map, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(240)).apply { topMargin = dp(8) })
+        root.addView(map, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(300)).apply { topMargin = dp(8) })
+        root.add(text("Pincer pour zoomer, glisser pour déplacer, double appui pour tout voir.", 12f).apply { alpha = 0.6f })
         root.add(section("AJOUTER UN TRACÉ"))
         val adds = row()
         adds.add(button("Fichier") {
@@ -325,7 +326,8 @@ class GpxCutActivity : Activity() {
         title = "Découper"
         val root = column()
         map = TrackMapView(this, interactive = true)
-        root.addView(map, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260)))
+        root.addView(map, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(320)))
+        root.add(text("Pincer pour zoomer, glisser pour déplacer, double appui pour tout voir.", 12f).apply { alpha = 0.6f })
         profile = TrackProfileView(this)
         root.addView(profile, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(90)).apply { topMargin = dp(10) })
         info = root.add(text("Glisse sur le profil ou touche la carte pour choisir où couper.", 14f).apply { alpha = 0.7f }) as TextView
@@ -449,7 +451,8 @@ class GpxCompareActivity : Activity() {
         box.removeAllViews()
         val blue = GpxWorkshop.COLORS[1]
         val map = TrackMapView(this, interactive = true).apply { showMain = false }
-        box.addView(map, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(280)))
+        box.addView(map, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(380)))
+        box.add(text("Pincer pour zoomer, glisser pour déplacer, double appui pour tout voir.", 12f).apply { alpha = 0.6f })
         map.track = frameOf(listOf(a, b))
         map.overlays = listOf(TrackMapView.Overlay(ta, SPOOR_ORANGE, 5f), TrackMapView.Overlay(tb, blue, 3f))
         // Les premiers points du cadre sont ceux de A : les indices de A y sont valables.
