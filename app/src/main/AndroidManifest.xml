@@ -43,6 +43,11 @@
     <!-- Remettre l'écran de sortie au premier plan pendant une sortie. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!-- Reconnaître Serge (assistant vocal), qui lit les sorties par SportProvider. -->
+    <queries>
+        <package android:name="fr.serge.app" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -246,6 +251,13 @@
             android:authorities="${applicationId}.rides"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <!-- Porte d'entrée en lecture seule pour Serge : sorties, analyse, profil. Exportée, mais
+             SportProvider ne répond qu'aux applications dont il reconnaît le certificat. -->
+        <provider
+            android:name=".SportProvider"
+            android:authorities="${applicationId}.sport"
+            android:exported="true" />
 
         <receiver
             android:name=".InstallReceiver"

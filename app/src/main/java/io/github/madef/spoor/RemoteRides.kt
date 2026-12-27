@@ -42,7 +42,7 @@ class GpxPoint(val lat: Double, val lon: Double, val ele: Double?, val timeMs: L
 }
 
 /**
- * Sorties faites ailleurs (activités Strava, tours réalisés Komoot), mêlées aux sorties Spoor
+ * Sorties faites ailleurs (activités Strava, tours réalisés Komoot, tous sports), mêlées aux sorties Spoor
  * sans doublon. La liste est gardée sur le téléphone (files/sorties-ext/remote.json) : à chaque
  * synchronisation, seules les sorties plus récentes que la dernière connue sont demandées.
  * Le tracé complet n'est téléchargé qu'à l'ouverture d'une sortie (ou pour sa vignette).
@@ -118,17 +118,20 @@ object RemoteRides {
         val o = read(context)
         if (!force && System.currentTimeMillis() - o.optLong("syncedAt") < SYNC_EVERY_MS) return false
         var changed = false
+        // Avant, seules les sorties à vélo étaient reprises : une fois, tout l'historique est
+        // relu pour y ajouter les autres sports (course, marche, natation…).
+        val allSports = o.optBoolean("allSports")
         // « Actualiser » relit les 30 derniers jours ; la synchro automatique, les 7 derniers.
         val lookback = (if (force) 30L else 7L) * 24 * 3600_000L
         val strava = Strava(context)
         if (strava.connected) runCatching {
             val old = remotes(o, Source.STRAVA)
             // Marge en arrière : une activité envoyée tard (Karoo, montre) peut commencer avant la dernière connue.
-            val after = old.maxOfOrNull { it.s.startMs }?.let { (it - lookback) / 1000 } ?: 0L
+            val after = if (!allSports) 0L else old.maxOfOrNull { it.s.startMs }?.let { (it - lookback) / 1000 } ?: 0L
             val known = old.map { it.id }.toSet()
             val fresh = strava.activities(after).filter { it.id !in known }.map { a ->
                 Remote(Source.STRAVA, a.id, a.name, RideSummary(fileName(Source.STRAVA, a.id), a.startMs, a.distanceM, a.movingS,
-                    a.totalS, a.gainM, a.maxKmh, a.avgPower, a.maxPower, a.avgHr, a.maxHr, a.avgCad, null), a.polyline)
+                    a.totalS, a.gainM, a.maxKmh, a.avgPower, a.maxPower, a.avgHr, a.maxHr, a.avgCad, null, kind = a.kind), a.polyline)
             }
             if (fresh.isNotEmpty()) {
                 o.put("strava", JSONArray((fresh + old).sortedByDescending { it.s.startMs }.map { it.toJson() }))
@@ -138,17 +141,17 @@ object RemoteRides {
         val komoot = Komoot(context)
         if (komoot.connected) runCatching {
             val old = remotes(o, Source.KOMOOT)
-            val until = old.maxOfOrNull { it.s.startMs }?.let { it - lookback } ?: 0L
+            val until = if (!allSports) 0L else old.maxOfOrNull { it.s.startMs }?.let { it - lookback } ?: 0L
             val fresh = komoot.recordedTours(old.map { it.id }.toSet(), until).map { t ->
                 Remote(Source.KOMOOT, t.id, t.name, RideSummary(fileName(Source.KOMOOT, t.id), t.startMs, t.distanceM, t.movingS,
-                    t.totalS, t.gainM, 0.0, null, null, null, null, null, null), "")
+                    t.totalS, t.gainM, 0.0, null, null, null, null, null, null, kind = t.kind), "")
             }
             if (fresh.isNotEmpty()) {
                 o.put("komoot", JSONArray((fresh + old).sortedByDescending { it.s.startMs }.map { it.toJson() }))
                 changed = true
             }
         }.onFailure { errors += "Komoot : ${it.message}" }
-        if (errors.isEmpty()) o.put("syncedAt", System.currentTimeMillis())
+        if (errors.isEmpty()) o.put("syncedAt", System.currentTimeMillis()).put("allSports", true)
         write(context, o)
         return changed
     }
@@ -157,6 +160,8 @@ object RemoteRides {
 
     /** Même sortie : départ à moins de 15 min et distance à 10 % près (au moins 1 km d'écart permis). */
     private fun same(a: RideSummary, b: RideSummary): Boolean =
+        // Même sport (une marche Strava et une rando Komoot sont la même chose : toutes deux à pied).
+        (a.kind == b.kind || (a.kind.onFoot && b.kind.onFoot)) &&
         Math.abs(a.startMs - b.startMs) <= 15 * 60_000L &&
             Math.abs(a.distanceM - b.distanceM) <= maxOf(1000.0, 0.1 * maxOf(a.distanceM, b.distanceM))
 
@@ -182,6 +187,16 @@ object RemoteRides {
             }
         }
         return acc.sortedByDescending { it.s.startMs }.map { Entry(it.s, it.sources.toList(), it.title, it.strava, it.komoot) }
+    }
+
+    /** Sport d'une sortie d'après son nom de fichier ; une sortie Spoor est toujours à vélo. */
+    fun kindOf(context: Context, name: String): Sport {
+        val source = when {
+            name.startsWith("strava-") -> Source.STRAVA
+            name.startsWith("komoot-") -> Source.KOMOOT
+            else -> return Sport.BIKE
+        }
+        return remotes(read(context), source).firstOrNull { it.s.name == name }?.s?.kind ?: Sport.BIKE
     }
 
     /** Tracé simplifié d'une activité Strava (pour la vignette sans télécharger le tracé complet). */

@@ -96,7 +96,8 @@ object SportProfile {
      */
     fun update(c: Context, rides: List<RideSummary>, progress: (Int, Int) -> Unit = { _, _ -> }) {
         val rec = records(c)
-        val todo = rides.filter { it.name !in rec && Rides.file(c, it.name) != null }
+        // Le profil (FTP, FC max à vélo, records de puissance) ne se nourrit que des sorties à vélo.
+        val todo = rides.filter { it.kind == Sport.BIKE && it.name !in rec && Rides.file(c, it.name) != null }
         todo.forEachIndexed { i, s ->
             progress(i, todo.size)
             val t = Rides.file(c, s.name)?.let { RideTrack.load(it) }
@@ -121,7 +122,7 @@ object SportProfile {
     fun hrMaxEstimateAt(rec: Map<String, Record>, rides: List<RideSummary>, ms: Long): Int? {
         val from = ms - 365 * DAY
         val a = rec.values.filter { it.startMs in from..ms && it.hrPeak in 90..230 }.map { it.hrPeak }
-        val b = rides.filter { it.name !in rec && it.startMs in from..ms }.mapNotNull { it.maxHr }.filter { it in 90..230 }
+        val b = rides.filter { it.kind == Sport.BIKE && it.name !in rec && it.startMs in from..ms }.mapNotNull { it.maxHr }.filter { it in 90..230 }
         val all = (a + b).sortedDescending()
         if (all.isEmpty()) return null
         // Une valeur isolée (ceinture qui décroche) ne compte pas : il faut une 2e sortie à 5 bpm près.

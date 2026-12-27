@@ -270,15 +270,15 @@ class Strava(context: Context) {
         else -> when (r.optInt("sub_type")) { 1 -> "route"; 2 -> "VTT"; 3 -> "cyclo-cross"; 4 -> "trail"; 5 -> "gravel"; else -> "vélo" }
     }
 
-    /** Une activité vélo de Strava (sortie faite), sans son tracé. */
+    /** Une activité Strava (sortie faite, tous sports), sans son tracé. */
     class Activity(
         val id: String, val name: String, val startMs: Long, val distanceM: Double, val movingS: Long, val totalS: Long,
         val gainM: Double, val maxKmh: Double, val avgPower: Int?, val maxPower: Int?, val avgHr: Int?, val maxHr: Int?,
-        val avgCad: Int?, val polyline: String,
+        val avgCad: Int?, val polyline: String, val kind: Sport,
     )
 
     /**
-     * Activités vélo commencées après [afterS] (secondes epoch, 0 = toutes), par pages de 200.
+     * Activités de tous les sports commencées après [afterS] (secondes epoch, 0 = toutes), par pages de 200.
      * Demande l'autorisation activity:read_all : une connexion d'avant le build 44 doit être refaite.
      */
     fun activities(afterS: Long): List<Activity> {
@@ -295,7 +295,6 @@ class Strava(context: Context) {
             for (i in 0 until arr.length()) {
                 val a = arr.getJSONObject(i)
                 val type = a.optString("sport_type").ifEmpty { a.optString("type") }
-                if (!type.contains("Ride") && type != "Velomobile" && type != "Handcycle") continue
                 val start = runCatching { java.time.Instant.parse(a.getString("start_date")).toEpochMilli() }.getOrNull() ?: continue
                 fun intOrNull(k: String) = if (a.has(k) && !a.isNull(k)) Math.round(a.getDouble(k)).toInt().takeIf { it > 0 } else null
                 out += Activity(
@@ -305,7 +304,7 @@ class Strava(context: Context) {
                     if (a.optBoolean("device_watts", false)) intOrNull("average_watts") else null,
                     if (a.optBoolean("device_watts", false)) intOrNull("max_watts") else null,
                     intOrNull("average_heartrate"), intOrNull("max_heartrate"), intOrNull("average_cadence"),
-                    a.optJSONObject("map")?.optString("summary_polyline") ?: "",
+                    a.optJSONObject("map")?.optString("summary_polyline") ?: "", Sport.fromStrava(type),
                 )
             }
             if (arr.length() < 200) break

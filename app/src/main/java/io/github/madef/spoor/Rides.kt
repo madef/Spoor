@@ -32,6 +32,7 @@ data class RideSummary(
     val bike: String?,
     val title: String? = null,    // nom donné à la main (sinon nom automatique, voir RideNames)
     val sport: BikeType? = null,  // type de sortie choisi à la main (sinon celui du vélo)
+    val kind: Sport = Sport.BIKE, // vélo, course, marche… (toujours vélo pour une sortie Spoor)
 ) {
     val avgKmh: Double get() = if (movingS > 0) distanceM / movingS * 3.6 else 0.0
 
@@ -41,6 +42,7 @@ data class RideSummary(
         .putOpt("avgPower", avgPower).putOpt("maxPower", maxPower)
         .putOpt("avgHr", avgHr).putOpt("maxHr", maxHr).putOpt("avgCad", avgCad)
         .putOpt("bike", bike).putOpt("title", title).putOpt("sport", sport?.name)
+        .put("kind", kind.name)
 
     companion object {
         private fun JSONObject.intOrNull(k: String) = if (has(k)) getInt(k) else null
@@ -51,6 +53,7 @@ data class RideSummary(
             o.intOrNull("avgCad"), o.optString("bike").ifBlank { null },
             o.optString("title").ifBlank { null },
             BikeType.entries.firstOrNull { it.name == o.optString("sport") },
+            Sport.of(o.optString("kind")),
         )
     }
 }
@@ -69,6 +72,7 @@ object RideNames {
     }
 
     fun auto(settings: Settings, s: RideSummary): String {
+        if (s.kind != Sport.BIKE) return "${s.kind.label} ${moment(s.startMs)}"
         val bike = settings.bikes.firstOrNull { it.name == s.bike }
         val type = s.sport ?: bike?.type
         if (bike != null && bike.designation.isNotBlank() && type == bike.type) return "Sortie " + bike.designation.trim()

@@ -82,10 +82,10 @@ class Komoot(context: Context) {
         return out
     }
 
-    class RecordedTour(val id: String, val name: String, val startMs: Long, val distanceM: Double, val movingS: Long, val totalS: Long, val gainM: Double)
+    class RecordedTour(val id: String, val name: String, val startMs: Long, val distanceM: Double, val movingS: Long, val totalS: Long, val gainM: Double, val kind: Sport)
 
     /**
-     * Tours réalisés (vélo seulement) absents de [known], du plus récent au plus ancien.
+     * Tours réalisés (tous sports) absents de [known], du plus récent au plus ancien.
      * S'arrête aux tours commencés avant [untilMs] (0 = tout lire). Un tour envoyé tard peut
      * avoir une date plus ancienne qu'un tour déjà connu : d'où une marge plutôt qu'un arrêt
      * au premier tour connu.
@@ -103,9 +103,10 @@ class Komoot(context: Context) {
                 val id = t.get("id").toString()
                 val start = runCatching { java.time.OffsetDateTime.parse(t.getString("date")).toInstant().toEpochMilli() }.getOrNull() ?: continue
                 if (start < untilMs) break@loop
-                if (id in known || !isBike(t.optString("sport"))) continue
+                if (id in known) continue
                 out += RecordedTour(id, t.optString("name", "Tour Komoot"), start, t.optDouble("distance", 0.0),
-                    t.optLong("time_in_motion", t.optLong("duration")), t.optLong("duration"), t.optDouble("elevation_up", 0.0))
+                    t.optLong("time_in_motion", t.optLong("duration")), t.optLong("duration"), t.optDouble("elevation_up", 0.0),
+                    Sport.fromKomoot(t.optString("sport")))
             }
             url = json.optJSONObject("_links")?.optJSONObject("next")?.optString("href")?.takeIf { it.startsWith("https://") }
         }

@@ -65,7 +65,7 @@ object EffortsSync {
     /** Activités Strava encore à lire (ni tracé sur le téléphone, ni meilleurs efforts gardés). */
     fun pending(c: Context, entries: List<RemoteRides.Entry>): List<RemoteRides.Entry> {
         val rec = SportProfile.records(c)
-        return entries.filter { it.stravaId != null && it.summary.name !in rec && Rides.file(c, it.summary.name) == null }
+        return entries.filter { it.summary.kind == Sport.BIKE && it.stravaId != null && it.summary.name !in rec && Rides.file(c, it.summary.name) == null }
             .sortedByDescending { it.summary.startMs }
     }
 

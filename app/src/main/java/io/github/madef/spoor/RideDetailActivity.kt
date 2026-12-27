@@ -81,7 +81,7 @@ class RideDetailActivity : Activity() {
             .replaceFirstChar { it.uppercase() }
         root.add(trackBox)
         root.add(text(RideNames.of(Settings(this), s, e.title.takeIf { e.remoteOnly }), 22f, true).apply { setPadding(0, dp(12), 0, 0) })
-        root.add(text((listOfNotNull(s.bike) + e.sources.map { it.label }).joinToString(" · "), 13f).apply { setTextColor(SPOOR_ORANGE) })
+        root.add(text((listOf("${s.kind.icon} ${s.kind.label}") + listOfNotNull(s.bike) + e.sources.map { it.label }).joinToString(" · "), 13f).apply { setTextColor(SPOOR_ORANGE) })
         root.addView(tabsBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
         root.add(content)
         showTabs()
@@ -535,7 +535,7 @@ class RideDetailActivity : Activity() {
             val (ftp, ftpEst) = SportProfile.ftpFor(this, s.startMs)
             val (hrm, hrEst) = SportProfile.hrMaxFor(this, s.startMs, allRides)
             val a = RideAnalysis.of(t, ftp, hrm)
-            SportProfile.remember(this, n, s.startMs, a)
+            if (s.kind == Sport.BIKE) SportProfile.remember(this, n, s.startMs, a)
             val f = computeFacts(s, a)
             main.post {
                 if (isDestroyed) return@post

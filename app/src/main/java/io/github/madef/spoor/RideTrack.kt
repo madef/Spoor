@@ -92,6 +92,8 @@ class RideTrack(
     /** Masse totale (cycliste + vélo) et type de vélo, pour la puissance estimée. */
     var massKg = 85.0
     var bikeType = BikeType.GRAVEL
+    /** Faux pour une sortie qui n'est pas à vélo : le bilan des forces d'un vélo n'y a pas de sens. */
+    var estimatePower = true
 
     /**
      * Puissance estimée (W), quand la sortie n'a pas de capteur : même bilan des forces que
@@ -125,7 +127,7 @@ class RideTrack(
         TrackMode.SPEED -> time.count { it != 0L } > size / 2
         // Au moins 30 s de mesures : un capteur allumé en cours de route compte aussi.
         TrackMode.POWER -> power.count { it >= 0 } >= min(30, max(1, size / 10))
-        TrackMode.POWER_EST -> !has(TrackMode.POWER) && has(TrackMode.SPEED)
+        TrackMode.POWER_EST -> estimatePower && !has(TrackMode.POWER) && has(TrackMode.SPEED)
         TrackMode.HEART -> hr.count { it > 0 } > size / 10
     }
 

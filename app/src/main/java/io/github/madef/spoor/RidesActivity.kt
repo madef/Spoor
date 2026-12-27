@@ -16,7 +16,7 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * Sorties (Spoor, Strava, Komoot, sans doublon) : histogramme des km par semaine, mois ou année,
+ * Sorties (Spoor, Strava, Komoot, sans doublon, tous sports) : filtre par sport, histogramme des km par semaine, mois ou année,
  * un appui sur une barre choisit la période ; totaux et liste de cette période, par paquets de 30.
  */
 class RidesActivity : Activity() {
@@ -30,12 +30,15 @@ class RidesActivity : Activity() {
     private var syncErrors: List<String> = emptyList()
     private var period = Period.MONTH
     private var filter = ListFilter()
+    /** Sport affiché (nul : tous) ; gardé tant que l'appli vit, pour le retrouver en revenant. */
+    private var sport: Sport? get() = chosenSport; set(v) { chosenSport = v }
     private val dayFmt = SimpleDateFormat("EEEE d MMMM yyyy", Locale.FRANCE)
 
     private val settings by lazy { Settings(this) }
     private fun matches(e: RemoteRides.Entry): Boolean = filter.matches(e.summary.distanceM,
-        listOf(RideNames.of(settings, e.summary, e.title.takeIf { e.remoteOnly }), e.title, e.summary.bike, dayFmt.format(java.util.Date(e.summary.startMs))) + e.sources.map { it.label })
+        listOf(e.summary.kind.label, RideNames.of(settings, e.summary, e.title.takeIf { e.remoteOnly }), e.title, e.summary.bike, dayFmt.format(java.util.Date(e.summary.startMs))) + e.sources.map { it.label })
     private lateinit var tabs: LinearLayout
+    private lateinit var sports: LinearLayout
     private lateinit var totals: LinearLayout
     private lateinit var list: LinearLayout
 
@@ -43,6 +46,12 @@ class RidesActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = column()
         tabs = root.add(row()) as LinearLayout
+        // Filtre par sport : une rangée qui défile, cachée tant qu'il n'y a que du vélo.
+        sports = row()
+        root.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(sports)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         // Recherche et filtre de distance, repliés par défaut.
         val filterBox = column().apply { setPadding(0, 0, 0, 0); visibility = android.view.View.GONE }
         filterBox.add(filterBar("Rechercher un nom, un vélo, une date") { filter = it; shown = PAGE; render() })
@@ -181,12 +190,29 @@ class RidesActivity : Activity() {
     /** Sorties de la période choisie, affichées dans la liste. */
     private var visible: List<RemoteRides.Entry> = emptyList()
 
+    /** « Tout » puis un bouton par sport présent dans les sorties, avec son icône et son nombre. */
+    private fun renderSports() {
+        sports.removeAllViews()
+        val counts = rides.groupingBy { it.summary.kind }.eachCount()
+        if (sport != null && sport !in counts.keys) sport = null
+        (sports.parent as android.view.View).visibility = if (counts.size > 1) android.view.View.VISIBLE else android.view.View.GONE
+        if (counts.size <= 1) return
+        fun chip(label: String, value: Sport?) {
+            sports.addView(choiceButton(label, sport == value) { sport = value; shown = PAGE; render() },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
+        }
+        chip("Tout", null)
+        for (k in Sport.entries) counts[k]?.let { chip("${k.icon} ${k.label} · $it", k) }
+    }
+
     private fun render() {
         val bs = buckets()
         val sel = selected(bs)
         val cur = bs[sel]
         if (selStart !in cur.start until cur.end) selStart = cur.start
-        val base = if (filter.active) rides.filter { matches(it) } else rides
+        renderSports()
+        val ofSport = sport?.let { k -> rides.filter { it.summary.kind == k } } ?: rides
+        val base = if (filter.active) ofSport.filter { matches(it) } else ofSport
         val inPeriod = base.map { it.summary }.filter { it.startMs >= cur.start && it.startMs < cur.end }
         // Avec un filtre, la liste couvre toutes les périodes ; sinon, la période choisie.
         visible = if (filter.active) base else base.filter { it.summary.startMs >= cur.start && it.summary.startMs < cur.end }
@@ -307,7 +333,13 @@ class RidesActivity : Activity() {
         for (e in visible.subList(from, to)) {
             val s = e.summary
             val bike = s.bike?.let { "$it · " } ?: ""
-            val summary = "$bike${Fmt.km(s.distanceM)} · ${Fmt.duration(s.movingS)} · ${Fmt.int(s.gainM)} m D+ · ${Fmt.dec(s.avgKmh)} km/h"
+            val summary = when {
+                // Sans distance (renforcement, yoga…) : la durée seule.
+                s.distanceM < 50 -> Fmt.duration(maxOf(s.movingS, s.totalS))
+                // À pied : l'allure plutôt que la vitesse.
+                s.kind.onFoot -> "${Fmt.km(s.distanceM)} · ${Fmt.duration(s.movingS)} · ${Fmt.int(s.gainM)} m D+ · ${Fmt.pace(s.distanceM, s.movingS)}"
+                else -> "$bike${Fmt.km(s.distanceM)} · ${Fmt.duration(s.movingS)} · ${Fmt.int(s.gainM)} m D+ · ${Fmt.dec(s.avgKmh)} km/h"
+            }
             val item = listItem(day.format(java.util.Date(s.startMs)).replaceFirstChar { it.uppercase() }, summary) {
                 startActivity(Intent(this, RideDetailActivity::class.java).putExtra("name", s.name))
             }
@@ -321,7 +353,21 @@ class RidesActivity : Activity() {
             })
             val r = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
             val thumb = android.widget.ImageView(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
-            r.addView(thumb, LinearLayout.LayoutParams(dp(96), dp(72)).apply { setMargins(0, 0, dp(12), 0) })
+            // L'icône du sport en bas de la vignette : vélo, coureur, marcheur… d'un coup d'œil.
+            val frame = android.widget.FrameLayout(this)
+            frame.addView(thumb, android.widget.FrameLayout.LayoutParams(dp(96), dp(72)))
+            frame.addView(TextView(this).apply {
+                text = s.kind.icon
+                textSize = 15f
+                contentDescription = s.kind.label
+                setPadding(dp(4), dp(1), dp(4), dp(1))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(android.graphics.Color.argb(0xB0, 0, 0, 0))
+                    cornerRadius = dp(8).toFloat()
+                }
+            }, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM or android.view.Gravity.START).apply { setMargins(dp(3), 0, 0, dp(3)) })
+            r.addView(frame, LinearLayout.LayoutParams(dp(96), dp(72)).apply { setMargins(0, 0, dp(12), 0) })
             r.add(item, 1f)
             r.setOnClickListener { item.performClick() }
             rows.add(r)
@@ -360,6 +406,9 @@ class RidesActivity : Activity() {
 }
 
 private const val PAGE = 30
+
+/** Sport choisi dans le filtre des sorties (nul : tous). */
+private var chosenSport: Sport? = null
 
 /** Histogramme des km par période ; un appui choisit la période. Les périodes à venir sont grisées. */
 private class BarsView(
@@ -422,5 +471,11 @@ object Fmt {
     fun km(m: Double): String = if (m >= 100_000) "${int(m / 1000)} km" else "${dec(m / 1000)} km"
     fun dec(v: Double): String = String.format(Locale.FRANCE, "%.1f", v)
     fun int(v: Double): String = String.format(Locale.FRANCE, "%,d", Math.round(v)).replace(' ', ' ').replace(' ', ' ')
+    /** Allure à pied : « 5:42 /km ». */
+    fun pace(distanceM: Double, movingS: Long): String {
+        if (distanceM < 50 || movingS <= 0) return "—"
+        val s = Math.round(movingS / (distanceM / 1000))
+        return String.format(Locale.FRANCE, "%d:%02d /km", s / 60, s % 60)
+    }
     fun duration(s: Long): String = String.format(Locale.FRANCE, "%d h %02d", s / 3600, (s % 3600) / 60)
 }

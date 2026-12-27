@@ -43,6 +43,8 @@ object TrackCache {
         }
         val t = Rides.file(context, n)?.let { RideTrack.load(it) }
         if (t != null) {
+            // Course, marche… : pas de puissance estimée (c'est le bilan des forces d'un vélo).
+            t.estimatePower = RemoteRides.kindOf(context, n) == Sport.BIKE
             // Vélo de la sortie (par son nom), sinon le vélo actuel, pour la puissance estimée.
             val settings = Settings(context)
             val bikeName = runCatching { Rides.list(context).firstOrNull { it.name == n }?.bike }.getOrNull()
