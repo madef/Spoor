@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
  *
  * L'autre application appelle `ContentResolver.call(content://<appli>.sport, méthode, null,
  * Bundle("args" → JSON))` et reçoit `Bundle("json" → JSON)`. Méthodes : `sorties` (liste et
- * totaux par sport), `sortie` (détail et analyse d'une sortie), `profil` (FTP, FC max, poids,
+ * totaux par sport), `sortie` (détail, analyse et météo d'une sortie), `profil` (FTP, FC max, poids,
  * vélos).
  *
  * Seules les applications de [CALLERS] sont servies, reconnues par leur nom **et** par
@@ -178,8 +178,28 @@ class SportProvider : ContentProvider() {
             an.put("montees", climbs)
         }
         if (a.stops.isNotEmpty()) an.put("arrets_de_plus_d_une_minute", JSONObject().put("nombre", a.stops.size).put("minutes", a.stops.sumOf { it.durationS } / 60))
+        weather(c, s.name, t, s.kind)?.let { an.put("meteo", it) }
         return out.put("analyse", an)
     }
+
+    /**
+     * Météo observée pendant la sortie (Open-Meteo, gardée une fois lue) : températures, vent,
+     * pluie, et à vélo le temps que le vent a coûté. Nul sans heures dans le tracé ou sans réseau.
+     */
+    private fun weather(c: Context, name: String, t: RideTrack, kind: Sport): JSONObject? = runCatching {
+        val f = RideWeather.cached(c, name) ?: RideWeather.fetch(c, name, t)
+        val p = RideWeather.observed(t, f)
+        val sum = RideWeather.summary(t, f, p)
+        val o = JSONObject()
+            .put("temperature_min", round1(sum.tempMin)).put("temperature_max", round1(sum.tempMax))
+            .put("ressenti_min", round1(sum.feelMin))
+            .put("vent_moyen_kmh", sum.windAvg.roundToInt()).put("vent_venant_de", RideWeather.compass(sum.windFrom))
+            .put("rafales_max_kmh", sum.gustMax.roundToInt())
+            .put("pluie_mm", round1(sum.rainMm))
+            .put("vent_de_face_pct", sum.facePct).put("vent_de_cote_pct", sum.sidePct).put("vent_de_dos_pct", sum.backPct)
+        if (kind == Sport.BIKE) RideWeather.windCostS(t, p)?.let { o.put("minutes_perdues_au_vent_estimees", round1(it / 60.0)) }
+        o
+    }.getOrNull()
 
     private fun zones(shares: DoubleArray, names: List<String>): JSONObject {
         val o = JSONObject()
