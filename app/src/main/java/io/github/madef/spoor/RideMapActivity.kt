@@ -16,6 +16,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.concurrent.thread
 
+/** Résultat du plein écran : le GPX reste utilisable si seul le revêtement est invalide. */
+data class FullScreenTrack(val track: RideTrack?, val surfaceError: Throwable? = null)
+
 /** Dernière trace lue, pour ne pas relire le GPX en passant du détail au plein écran. */
 object TrackCache {
     private var name: String? = null
@@ -27,20 +30,44 @@ object TrackCache {
         if (n == name) { name = null; track = null }
     }
 
+    /** Lecture historique des autres écrans : aucune erreur de revêtement n'est avalée ici. */
     @Synchronized
-    fun get(context: Context, n: String): RideTrack? {
+    fun get(context: Context, n: String): RideTrack? = load(context, n, fullScreen = false).track
+
+    /** Lecture du plein écran : seule cette API signale une donnée de revêtement indisponible. */
+    @Synchronized
+    fun getForFullScreen(context: Context, n: String): FullScreenTrack =
+        load(context, n, fullScreen = true)
+
+    private fun load(context: Context, n: String, fullScreen: Boolean): FullScreenTrack {
+        var surfaceError: Throwable? = null
+        fun report(error: Throwable?) {
+            if (error != null) surfaceError = error
+        }
         val cached = track?.takeIf { n == name }
         // Seule une sortie enregistrée peut être resservie sans relire son fichier. Pour un
         // itinéraire, le GPX local est toujours relu : il a pu être remplacé depuis le cache.
-        if (cached != null && !isRouteKey(n)) return cached
+        if (cached != null && !isRouteKey(n)) return FullScreenTrack(cached)
         Dem.init(context)
         // Clés « route:<id> » (itinéraire enregistré), « komoot:<id> » et « strava:<id> » (aperçu avant import).
         if (isRouteKey(n)) {
             val t = if (n.startsWith("route:")) {
-                Routes(context).load(n.removePrefix("route:"))?.let {
-                    RideTrack.fromPoints(it.lat, it.lon, it.ele).withSurfaces(
-                        it.surfaces, it.surfaceProvider, it.surfaceKnown, it.surfaceComplete)
+                val id = n.removePrefix("route:")
+                val loadedRoute = if (fullScreen) SurfacePreparation.attempt { Routes(context).load(id) }
+                else Result.success(Routes(context).load(id))
+                // La construction reste hors de attempt : seules les erreurs typées de la lecture
+                // du Route peuvent être signalées comme un revêtement indisponible.
+                val loaded = loadedRoute.map { route ->
+                    route?.let {
+                        val track = RideTrack.fromPoints(it.lat, it.lon, it.ele)
+                        if (fullScreen) report(attachSurfaces(track, it.surfaces, it.surfaceProvider,
+                            it.surfaceKnown, it.surfaceComplete))
+                        else track.withSurfaces(it.surfaces, it.surfaceProvider,
+                            it.surfaceKnown, it.surfaceComplete)
+                        track
+                    }
                 }
+                SurfacePreparation.read(loaded, cached, fullScreen).also { report(it.error) }.value
             } else {
                 val gpx = when {
                     n.startsWith("komoot:") -> Komoot(context).cachedGpx(n.removePrefix("komoot:"))
@@ -56,15 +83,20 @@ object TrackCache {
                         cached.lat, cached.lon, cached.surfaces, cached.surfaceProvider,
                         result.surfaceKnown.toList(), cached.surfaceKnown.toList(),
                         result.surfaceComplete, cached.surfaceComplete)
-                    result.withSurfaces(restored.surfaces, restored.provider,
+                    if (fullScreen) report(attachSurfaces(result, restored.surfaces, restored.provider,
+                        restored.known.toBooleanArray(), restored.complete))
+                    else result.withSurfaces(restored.surfaces, restored.provider,
                         restored.known.toBooleanArray(), restored.complete)
                 }
-                if (!result.has(TrackMode.SURFACE)) attachImportedSurfaces(context, n, result)
+                if (!result.has(TrackMode.SURFACE)) {
+                    if (fullScreen) report(attachImportedSurfaces(context, n, result))
+                    else attachImportedSurfaces(context, n, result, capture = false)
+                }
             }
             name = n; track = result
-            return result
+            return FullScreenTrack(result, surfaceError)
         }
-        if (cached != null) return cached
+        if (cached != null) return FullScreenTrack(cached)
         val t = Rides.file(context, n)?.let { RideTrack.load(it) }
         if (t != null) {
             // Course, marche… : pas de puissance estimée (c'est le bilan des forces d'un vélo).
@@ -77,7 +109,7 @@ object TrackCache {
             t.bikeType = bike?.type ?: BikeType.GRAVEL
         }
         name = n; track = t
-        return t
+        return FullScreenTrack(t)
     }
 
     /** Trace déjà lue ailleurs (aperçu Komoot), pour ouvrir le plein écran sans relire. */
@@ -150,26 +182,53 @@ object TrackCache {
         name = n; track = t
     }
 
+    /**
+     * Attache seulement un revêtement valide. Une donnée invalide laisse la trace et son état
+     * précédent intacts ; les autres exceptions sont relancées par SurfacePreparation.
+     */
+    private fun attachSurfaces(
+        t: RideTrack,
+        surfaces: List<SurfaceKind>,
+        provider: String?,
+        known: BooleanArray?,
+        complete: Boolean?,
+    ): Throwable? = SurfacePreparation.attempt {
+        t.withSurfaces(surfaces, provider, known, complete)
+    }.exceptionOrNull()
+
     private fun isRouteKey(n: String) = n.startsWith("route:") || n.startsWith("komoot:") || n.startsWith("strava:")
 
     /** Retrouve les données locales d'un itinéraire déjà importé, sans requête distante. */
-    private fun attachImportedSurfaces(context: Context, key: String, t: RideTrack) {
+    private fun attachImportedSurfaces(
+        context: Context,
+        key: String,
+        t: RideTrack,
+        capture: Boolean = true,
+    ): Throwable? {
         val routes = Routes(context)
         val id = when {
             key.startsWith("route:") -> key.removePrefix("route:")
             // Un aperçu distant est toujours dans le sens du GPX distant, jamais dans le sens inverse local.
             key.startsWith("komoot:") -> "komoot-" + key.removePrefix("komoot:")
             key.startsWith("strava:") -> "strava-" + key.removePrefix("strava:")
-            else -> return
+            else -> return null
         }
-        val route = routes.load(id) ?: return
+        val loaded = if (capture) SurfacePreparation.attempt { routes.load(id) }
+        else Result.success(routes.load(id))
+        val read = SurfacePreparation.read(loaded, cached = null, fullScreen = capture)
+        val route = read.value ?: return read.error
         // Le nombre de points ne suffit pas : un ancien GPX peut avoir la même taille.
         val restored = SurfaceSources.restore(t.lat, t.lon, t.surfaces, t.surfaceProvider,
             route.lat, route.lon, route.surfaces, route.surfaceProvider,
             t.surfaceKnown.toList(), route.surfaceKnown.toList(),
             t.surfaceComplete, route.surfaceComplete)
-        t.withSurfaces(restored.surfaces, restored.provider,
+        return if (capture) attachSurfaces(t, restored.surfaces, restored.provider,
             restored.known.toBooleanArray(), restored.complete)
+        else {
+            t.withSurfaces(restored.surfaces, restored.provider,
+                restored.known.toBooleanArray(), restored.complete)
+            null
+        }
     }
 }
 
@@ -458,13 +517,18 @@ class RideMapActivity : Activity() {
             }
         }
         thread {
-            val t = TrackCache.get(this, name)
+            val loaded = TrackCache.getForFullScreen(this, name)
             main.post {
                 if (isDestroyed) return@post
-                if (t == null) { info.text = "Trace illisible"; return@post }
+                val t = loaded.track
+                if (t == null) {
+                    info.text = loaded.surfaceError?.let(SurfacePreparation::message) ?: "Trace illisible"
+                    return@post
+                }
                 track = t
                 map.track = t
                 applyMode()
+                loaded.surfaceError?.let(SurfacePreparation::message)?.let { info.text = it }
             }
         }
     }

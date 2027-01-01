@@ -568,6 +568,76 @@ class RouteFileStoreTest {
         }
     }
 
+    @Test
+    fun grandGpxReelOuvertPuisDecoupeSansException() {
+        val (dir, store) = temporaryStore()
+        try {
+            val gpx = longTestGpx("grand-gpx", count = 34, stepM = 3_000.0)
+            val route = store.importGpx(gpx, "Grand", "GPX", "route-grand").route
+            val loaded = RouteFileStore(dir, parseGpx = ::parseTestGpx)
+                .load("route-grand", "Grand", "GPX")!!
+            assertEquals(route.size, loaded.size)
+            val sections = OsmSurfaceSections.all(loaded.lat, loaded.lon, loaded.cum)
+            assertEquals(loaded.size - 1, sections.size)
+            assertTrue(sections.all { it.total == sections.size && it.ownedFrom <= it.to })
+            val missing = OsmSurfaceSections.plan(loaded.lat, loaded.lon, loaded.cum,
+                List(loaded.size) { false }, complete = false)
+            assertEquals(sections, missing)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun gpxSansRevetementReluPeutEtreAttacheAvecSonMasqueVide() {
+        val (dir, store) = temporaryStore()
+        try {
+            store.importGpx(testGpx("sans-revetement", 45.0), "Sans revêtement", "GPX", "route-empty")
+            val loaded = RouteFileStore(dir, parseGpx = ::parseTestGpx)
+                .load("route-empty", "Sans revêtement", "GPX")!!
+            assertTrue(loaded.size > 0)
+            assertTrue(loaded.surfaces.isEmpty())
+            assertEquals(0, loaded.surfaceKnown.size)
+
+            val attached = SurfacePreparation.attempt {
+                SurfaceAttachment.validated(loaded.size, loaded.surfaces, loaded.surfaceProvider,
+                    loaded.surfaceKnown.toList(), loaded.surfaceComplete)
+            }
+            assertTrue(attached.isSuccess)
+            assertEquals(SurfaceSelection(emptyList(), null, emptyList(), false),
+                attached.getOrThrow())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun ancienJsonValideEtMasqueV4IncoherentSontTraitesSansExceptionFatale() {
+        val (dir, store) = temporaryStore()
+        try {
+            val gpx = testGpx("ancien-masque", 45.0, count = 3)
+            store.importGpx(gpx, "Ancien", "GPX", "route-mask")
+            val fingerprint = SurfaceFingerprint.of(gpx)
+            val jsonFile = File(dir, "revetement-route-mask.json")
+            val legacy = """{"version":3,"gpxSize":${fingerprint.size},"gpxSha256":"${fingerprint.sha256}","surfaceProvider":"OpenStreetMap","segments":[{"from":0,"to":2,"kind":"ASPHALT"}]}"""
+            jsonFile.writeText(legacy)
+            val old = RouteFileStore(dir, parseGpx = ::parseTestGpx)
+                .load("route-mask", "Ancien", "GPX")!!
+            assertEquals(List(3) { true }, old.surfaceKnown.toList())
+            assertTrue(old.hasCompleteSurfaces())
+
+            // Un masque partiel avec complete=true est refusé par le codec, puis ignoré par le store.
+            val inconsistent = """{"version":4,"gpxSize":${fingerprint.size},"gpxSha256":"${fingerprint.sha256}","surfaceProvider":"OpenStreetMap","segments":[{"from":0,"to":2,"kind":"ASPHALT"}],"known":"AQ==","complete":true}"""
+            jsonFile.writeText(inconsistent)
+            val reopened = RouteFileStore(dir, parseGpx = ::parseTestGpx)
+                .load("route-mask", "Ancien", "GPX")!!
+            assertTrue(reopened.surfaces.isEmpty())
+            assertFalse(reopened.hasKnownSurfaces())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     private fun parseTestGpx(text: String): RouteGpx {
         val points = Regex("<trkpt lat=\"([^\"]+)\" lon=\"([^\"]+)\">")
             .findAll(text).map { it.groupValues[1].toDouble() to it.groupValues[2].toDouble() }.toList()
@@ -578,9 +648,9 @@ class RouteFileStoreTest {
     }
 
     /** Environ 2,5 km entre chaque point : plusieurs sections réelles avec de vrais fichiers GPX. */
-    private fun longTestGpx(name: String, count: Int): String {
+    private fun longTestGpx(name: String, count: Int, stepM: Double = 2_500.0): String {
         val points = (0 until count).joinToString("\n") { index ->
-            val eastM = index * 2_500.0
+            val eastM = index * stepM
             val lat = 45.0
             val lon = 6.0 + Math.toDegrees(eastM / (6_371_000.0 * kotlin.math.cos(Math.toRadians(lat))))
             "<trkpt lat=\"$lat\" lon=\"$lon\"></trkpt>"

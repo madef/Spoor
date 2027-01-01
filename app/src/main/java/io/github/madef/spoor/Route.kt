@@ -109,8 +109,12 @@ class Route(
     val turns: List<Turn>
 
     init {
-        require(surfaceKnown.size == surfaces.size) { "Il faut un masque de revêtement par point" }
-        if (surfaces.isNotEmpty()) require(surfaces.size == size) { "Revêtements mal alignés sur le tracé" }
+        if (surfaceKnown.size != surfaces.size) {
+            throw SurfaceDataException("Il faut un masque de revêtement par point")
+        }
+        if (surfaces.isNotEmpty() && surfaces.size != size) {
+            throw SurfaceDataException("Revêtements mal alignés sur le tracé")
+        }
         for (i in 1 until size) cum[i] = cum[i - 1] + Geo.distance(lat[i - 1], lon[i - 1], lat[i], lon[i])
         lengthM = if (size > 0) cum[size - 1] else 0.0
         // D+ avec une hystérésis de 3 m pour ignorer le bruit des altitudes.

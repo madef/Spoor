@@ -243,11 +243,145 @@ class OsmSurfaceSectionsTest {
         }
     }
 
+    @Test
+    fun plagePossedéeVideRetombeSurLaJonctionSansFauxSuccesNiBlocage() {
+        // Garde-fou pour une Section manuelle dégénérée : Kotlin considère 5..4 comme vide,
+        // donc all {} vaudrait true et any {} false. La jonction reste inspectée via from..to.
+        val degenerate = OsmSurfaceSections.Section(2, 2, 4, 4, 4_000.0, 4_000.0, 3, 4)
+        assertEquals(5, degenerate.ownedFrom)
+        assertTrue(degenerate.owns(4)) // Même plage de secours que la reprise, pas une plage vide.
+        assertFalse(degenerate.owns(5))
+        val missing = List(6) { false }
+        assertEquals(0, OsmSurfaceSections.loadedCount(listOf(degenerate), missing))
+        assertTrue(OsmSurfaceSections.needsLoading(degenerate, missing))
+        assertEquals(listOf(degenerate), OsmSurfaceSections.missing(listOf(degenerate), missing))
+        val known = List(6) { true }
+        assertEquals(1, OsmSurfaceSections.loadedCount(listOf(degenerate), known))
+        assertFalse(OsmSurfaceSections.needsLoading(degenerate, known))
+    }
+
+    @Test
+    fun grandTraceAvecIntervallesIrreguliersNeDepassePasLeTotalAnnonce() {
+        // Coordonnées réelles espacées d'environ 3 km : le Route calcule les distances, sans tableau
+        // de cum synthétique. Le découpage produit une section par intervalle, pas un total théorique.
+        val count = 34
+        val lat = DoubleArray(count) { lat0 }
+        val lon = DoubleArray(count) { index -> lon0 + metersToLon(index * 3_000.0) }
+        val route = Route("long", "Long", "GPX", lat, lon, null)
+        val sections = OsmSurfaceSections.all(route.lat, route.lon, route.cum)
+        assertEquals(count - 1, sections.size)
+        assertEquals((1 until count).toList(), sections.map { it.number })
+        assertTrue(sections.all { it.total == sections.size && it.ownedFrom <= it.to })
+        val known = List(route.size) { index -> index <= sections.first().to }
+        val missing = OsmSurfaceSections.plan(route.lat, route.lon, route.cum, known, complete = false)
+        assertEquals(sections.drop(1), missing)
+        assertEquals(1, OsmSurfaceSections.loadedCount(sections, known))
+        val owned = sections.flatMap { section ->
+            (section.ownedFrom..section.to).filter { section.owns(it) }
+        }
+        assertEquals((0 until route.size).toList(), owned.sorted())
+        assertEquals(owned.size, owned.toSet().size)
+    }
+
+    @Test
+    fun repriseNonPrefixeeConserveLesSectionsEtLeurProgression() {
+        val (lat, lon, cum) = line(listOf(0.0, 5_000.0, 10_000.0, 15_000.0, 20_000.0))
+        val all = OsmSurfaceSections.all(lat, lon, cum)
+        assertEquals(4, all.size)
+        // Sections 1 et 3 chargées, section 2 et 4 à reprendre : le compteur ne doit pas supposer
+        // que les sections connues forment un préfixe.
+        val known = List(lat.size) { index ->
+            all[0].owns(index) || all[2].owns(index)
+        }
+        assertEquals(2, OsmSurfaceSections.loadedCount(all, known))
+        assertEquals(listOf(all[1], all[3]),
+            OsmSurfaceSections.plan(lat, lon, cum, known, complete = false))
+        val completed = listOf(all[1], all[3])
+        assertEquals(all.size, OsmSurfaceSections.loadedCount(all, List(lat.size) { index ->
+            known[index] || completed.any { it.owns(index) }
+        }))
+    }
+
+    @Test
+    fun grandTraceDenseAvecDoublonsResteBornéEtAvance() {
+        // 100 000 coordonnées réelles : doublons exacts, longues séries à distance nulle et sauts
+        // kilométriques. Les cum sont calculés par Geo.distance, pas injectés synthétiquement.
+        val lat = DoubleArray(100_000) { lat0 }
+        val lon = DoubleArray(lat.size) { index ->
+            val group = index / 1_000
+            val within = index % 1_000
+            val eastM = group * 4_000.0 + if (within < 500) 0.0 else (within - 500).toDouble()
+            lon0 + metersToLon(eastM)
+        }
+        val cum = DoubleArray(lat.size)
+        for (i in 1 until lat.size) {
+            cum[i] = cum[i - 1] + Geo.distance(lat[i - 1], lon[i - 1], lat[i], lon[i])
+        }
+        val sections = OsmSurfaceSections.all(lat, lon, cum)
+        assertTrue(sections.isNotEmpty())
+        assertTrue(sections.size <= 10_000)
+        assertEquals(cum.lastIndex, sections.last().to)
+        assertTrue(sections.all { it.total == sections.size && it.ownedFrom <= it.to })
+        assertTrue(sections.zipWithNext().all { (previous, next) ->
+            next.from == previous.to && next.to > previous.to
+        })
+        val owned = sections.flatMap { section ->
+            (section.ownedFrom..section.to).filter { section.owns(it) }
+        }
+        assertEquals((0 until lat.size).toList(), owned.sorted())
+        assertEquals(owned.size, owned.toSet().size)
+    }
+
+    @Test
+    fun deuxPointsEtDistancesNullesTerminentSansMicroSections() {
+        val identical = line(listOf(0.0, 0.0), duplicateCoordinates = true)
+        val sections = OsmSurfaceSections.all(identical.first, identical.second, identical.third)
+        assertEquals(1, sections.size)
+        assertEquals(0, sections.single().from)
+        assertEquals(1, sections.single().to)
+        assertTrue(sections.single().owns(0))
+        assertTrue(sections.single().owns(1))
+    }
+
+    @Test
+    fun coordonneesInvalidesSontRefuseesAvantLeDecoupage() {
+        val invalid = SurfacePreparation.attempt {
+            OsmSurfaceSections.all(doubleArrayOf(Double.NaN, 45.0),
+                doubleArrayOf(lon0, lon0), doubleArrayOf(0.0, 1.0))
+        }
+        assertTrue(invalid.exceptionOrNull() is SurfaceDataException)
+    }
+
+    @Test
+    fun distancesNaNEtTropDeSectionsSontRefuseesCommeDonneesInvalides() {
+        val nan = SurfacePreparation.attempt {
+            OsmSurfaceSections.all(doubleArrayOf(lat0, lat0), doubleArrayOf(lon0, lon0),
+                doubleArrayOf(0.0, Double.NaN))
+        }
+        assertTrue(nan.exceptionOrNull() is SurfaceDataException)
+
+        val tooMany = SurfacePreparation.attempt {
+            val (lat, lon, cum) = line((0..10_001).map { it * 6_000.0 })
+            OsmSurfaceSections.all(lat, lon, cum)
+        }
+        assertTrue(tooMany.exceptionOrNull() is SurfaceDataException)
+        assertEquals(SurfacePreparation.UNAVAILABLE_MESSAGE,
+            SurfacePreparation.message(tooMany.exceptionOrNull()!!))
+    }
+
+    private fun metersToLon(meters: Double): Double =
+        Math.toDegrees(meters / (6_371_000.0 * kotlin.math.cos(Math.toRadians(lat0))))
+
     /** Distances synthétiques exactes ; les coordonnées restent valides et monotones. */
-    private fun line(distances: List<Double>): Triple<DoubleArray, DoubleArray, DoubleArray> {
+    private fun line(
+        distances: List<Double>,
+        duplicateCoordinates: Boolean = false,
+    ): Triple<DoubleArray, DoubleArray, DoubleArray> {
         require(distances.isNotEmpty() && distances.first() == 0.0 && distances.zipWithNext().all { it.first <= it.second })
         val lat = DoubleArray(distances.size) { lat0 }
-        val lon = DoubleArray(distances.size) { index -> lon0 + index * 0.00001 }
+        val lon = DoubleArray(distances.size) { index ->
+            lon0 + (if (duplicateCoordinates) index / 2 else index) * 0.00001
+        }
         return Triple(lat, lon, distances.toDoubleArray())
     }
 }

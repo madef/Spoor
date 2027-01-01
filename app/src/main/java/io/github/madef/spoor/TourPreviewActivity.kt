@@ -60,21 +60,30 @@ class TourPreviewActivity : Activity() {
                 Dem.init(this)
                 val p = GpxReader.parse(d.gpx)
                 val t = RideTrack.fromPoints(p.lat, p.lon, p.ele)
-                val values = Surfaces.intervalsFromKomoot(d.surfaceSegments, t.size)
-                if (values.isNotEmpty()) t.withSurfaces(values, SurfaceProviders.KOMOOT)
                 d to t
             }
             val initial = result.getOrNull()
             if (initial != null) {
+                // Publier le tracé avant l'attache : même un revêtement invalide laisse l'aperçu utilisable.
                 detail = initial.first
-                // Réconcilier avec le cache avant toute décision : put peut restaurer des surfaces valides.
-                TrackCache.put("$source:${initial.first.id}", initial.second)
                 track = initial.second
-                if (initial.second.has(TrackMode.SURFACE)) mode = TrackMode.SURFACE
             }
-            val request = if (initial != null && !initial.second.hasCompleteSurfaces() &&
+            val prepared = if (initial != null) SurfacePreparation.attempt {
+                val (d, t) = initial
+                val values = Surfaces.intervalsFromKomoot(d.surfaceSegments, t.size)
+                if (values.isNotEmpty()) t.withSurfaces(values, SurfaceProviders.KOMOOT)
+                // Réconcilier avec le cache avant toute décision : put peut restaurer des surfaces valides.
+                TrackCache.put("$source:${d.id}", t)
+                if (t.has(TrackMode.SURFACE)) mode = TrackMode.SURFACE
+            } else Result.success(Unit)
+            prepared.exceptionOrNull()?.let(::showSurfacePreparationError)
+            val request = if (initial != null && prepared.isSuccess && !initial.second.hasCompleteSurfaces() &&
                 SurfaceProviders.normalize(initial.second.surfaceProvider) != SurfaceProviders.KOMOOT) {
-                prepareSurfaceRequest(initial.first.id, initial.second, automatic = true)
+                SurfacePreparation.attempt {
+                    prepareSurfaceRequest(initial.first.id, initial.second, automatic = true)
+                }.also { preparation ->
+                    preparation.exceptionOrNull()?.let(::showSurfacePreparationError)
+                }.getOrNull()
             } else null
             if (destroyed || isDestroyed) return@thread
             main.post {
@@ -227,6 +236,7 @@ class TourPreviewActivity : Activity() {
         val detailId: String,
         val track: RideTrack,
         val sections: List<OsmSurfaceSections.Section>,
+        val allSections: List<OsmSurfaceSections.Section>,
         val totalSections: Int,
         val initiallyDone: Int,
     )
@@ -243,23 +253,41 @@ class TourPreviewActivity : Activity() {
         }
         val known = t.surfaceKnown.toList().takeIf { it.size == t.size } ?: List(t.size) { false }
         val all = OsmSurfaceSections.all(t.lat, t.lon, t.cum)
-        val missing = OsmSurfaceSections.plan(t.lat, t.lon, t.cum, known, t.surfaceComplete)
+        val missing = OsmSurfaceSections.missing(all, known, t.surfaceComplete)
         if (missing.isEmpty()) {
             surfaceError = null
             surfaceProgress = null
             return null
         }
-        val done = all.count { section -> (section.ownedFrom..section.to).all { known.getOrElse(it) { false } } }
+        val done = OsmSurfaceSections.loadedCount(all, known)
         surfaceLoading = true
         surfaceError = null
         surfaceProgress = SurfaceProgress(done, all.size, done > 0)
-        return SurfaceRequest(++surfaceRequest, detailId, t, missing, all.size, done)
+        return SurfaceRequest(++surfaceRequest, detailId, t, missing, all, all.size, done)
+    }
+
+    private fun showSurfacePreparationError(error: Throwable, requestId: Int? = null) {
+        val message = SurfacePreparation.message(error) ?: return
+        if (requestId != null && requestId == surfaceRequest) surfaceRequest++ // Seule la requête en échec est invalidée.
+        surfaceLoading = false
+        surfaceError = message
+        main.post {
+            if (!destroyed && !isDestroyed) {
+                initialStatus?.text = SurfacePreparation.UNAVAILABLE_MESSAGE
+                applyMode()
+            }
+        }
     }
 
     /** Fetch d'aperçu uniquement : aucune écriture dans Routes avant l'import explicite. */
     private fun fetchSurfaces(automatic: Boolean) {
         val t = track ?: return
-        val request = prepareSurfaceRequest(detail?.id ?: return, t, automatic) ?: run {
+        val detailId = detail?.id ?: return
+        val prepared = SurfacePreparation.attempt {
+            prepareSurfaceRequest(detailId, t, automatic)
+        }
+        prepared.exceptionOrNull()?.let(::showSurfacePreparationError)
+        val request = prepared.getOrNull() ?: run {
             if (!surfaceLoading) applyMode()
             return
         }
@@ -304,13 +332,17 @@ class TourPreviewActivity : Activity() {
                 main.post {
                     if (destroyed || isDestroyed || request.id != surfaceRequest || track !== t ||
                         SurfaceProviders.normalize(t.surfaceProvider) == SurfaceProviders.KOMOOT) return@post
-                    t.withSurfaces(merged.surfaces, SurfaceProviders.OPEN_STREET_MAP,
-                        merged.known.toBooleanArray(), merged.complete)
-                    TrackCache.putSurfaces("$source:${request.detailId}", t, merged.surfaces,
-                        SurfaceProviders.OPEN_STREET_MAP, merged.known.toBooleanArray(), merged.complete)
-                    val done = OsmSurfaceSections.all(t.lat, t.lon, t.cum).count { section ->
-                        (section.ownedFrom..section.to).all { merged.known.getOrElse(it) { false } }
+                    val attached = SurfacePreparation.attempt {
+                        t.withSurfaces(merged.surfaces, SurfaceProviders.OPEN_STREET_MAP,
+                            merged.known.toBooleanArray(), merged.complete)
+                        TrackCache.putSurfaces("$source:${request.detailId}", t, merged.surfaces,
+                            SurfaceProviders.OPEN_STREET_MAP, merged.known.toBooleanArray(), merged.complete)
                     }
+                    if (attached.isFailure) {
+                        showSurfacePreparationError(attached.exceptionOrNull()!!, request.id)
+                        return@post
+                    }
+                    val done = OsmSurfaceSections.loadedCount(request.allSections, merged.known)
                     surfaceProgress = SurfaceProgress(done, request.totalSections,
                         done < request.totalSections, currentSection = result.section.number.takeIf {
                             done < request.totalSections
@@ -327,7 +359,7 @@ class TourPreviewActivity : Activity() {
             if (destroyed || isDestroyed || request.id != surfaceRequest || track !== t) return@post
             surfaceLoading = false
             if (failure != null) {
-                surfaceError = OsmSurfaces.userMessage(failure)
+                surfaceError = SurfacePreparation.userMessage(failure)
                 mode = if (t.hasKnownSurfaces()) TrackMode.SURFACE else TrackMode.SLOPE
             } else if (t.hasCompleteSurfaces()) {
                 surfaceError = null
@@ -345,7 +377,9 @@ class TourPreviewActivity : Activity() {
         val d = detail ?: return
         val t = track ?: return
         val key = "$source:${d.id}"
-        TrackCache.put(key, t)
+        SurfacePreparation.attempt {
+            TrackCache.put(key, t)
+        }.exceptionOrNull()?.let(::showSurfacePreparationError)
         startActivity(Intent(this, RideMapActivity::class.java)
             .putExtra(RideMapActivity.EXTRA_NAME, key)
             .putExtra(RideMapActivity.EXTRA_MODE, mode.name))
@@ -382,9 +416,12 @@ class TourPreviewActivity : Activity() {
                 samePoints, Surfaces.intervalsFromKomoot(d.surfaceSegments, imported.size).isNotEmpty(),
                 imported.surfaceKnown.toList(), imported.surfaceComplete,
                 t.surfaceKnown.toList(), t.surfaceComplete)
-            t.withSurfaces(selection.surfaces, selection.provider,
-                selection.known.toBooleanArray(), selection.complete)
-            TrackCache.put("route:$routeId", t)
+            val attached = SurfacePreparation.attempt {
+                t.withSurfaces(selection.surfaces, selection.provider,
+                    selection.known.toBooleanArray(), selection.complete)
+                TrackCache.put("route:$routeId", t)
+            }
+            attached.exceptionOrNull()?.let(::showSurfacePreparationError)
         }
         if (follow) {
             routes.activeId = routeId

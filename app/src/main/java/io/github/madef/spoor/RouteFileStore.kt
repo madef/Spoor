@@ -70,8 +70,8 @@ class RouteFileStore(
             if (!decision.supplied && previousGpx == gpx && previous != null) previous.complete
             else surfacesComplete ?: (known.isNotEmpty() && known.all { it })
         }
-        require(complete == (known.isNotEmpty() && known.all { it })) {
-            "État complet contredit par le masque de revêtement"
+        if (complete != (known.isNotEmpty() && known.all { it })) {
+            throw SurfaceDataException("État complet contredit par le masque de revêtement")
         }
         val route = Route(id, p.name ?: fallbackName, source, p.lat, p.lon, p.ele,
             selection.surfaces, selection.provider, fingerprint,
@@ -194,9 +194,10 @@ class RouteFileStore(
         val storedComplete = storedKnown.isNotEmpty() && storedKnown.all { it }
         if (!writeSurfaces(fileId, storedValues, fingerprint, merged.provider,
                 storedKnown, storedComplete)) return@withLock null
-        val stored = readSurfaceFile(fileId, gpx, parsed, fingerprint) ?: return@withLock null
+        // L'état vient d'être validé et écrit sous le verrou : inutile de relire et décoder le même
+        // JSON une seconde fois pour chaque section ; le GPX est déjà parsé plus haut.
         val base = Route(fileId, parsed.name ?: fallbackName, source, parsed.lat, parsed.lon, parsed.ele,
-            stored.surfaces, stored.provider, fingerprint, stored.known.toBooleanArray(), stored.complete)
+            storedValues, merged.provider, fingerprint, storedKnown.toBooleanArray(), storedComplete)
         return@withLock if (reversed) base.reversed(id) else base
     }
 

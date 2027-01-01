@@ -145,6 +145,37 @@ data class SurfaceSelection(
     val complete: Boolean = known.isNotEmpty() && known.all { it },
 )
 
+/** Validation pure de l'attachement d'un revêtement à un tracé, avant toute publication dans la vue. */
+object SurfaceAttachment {
+    fun validated(
+        pointCount: Int,
+        values: List<SurfaceKind>,
+        provider: String?,
+        known: List<Boolean>?,
+        complete: Boolean?,
+    ): SurfaceSelection {
+        // RouteFileStore représente l'absence de revêtement par deux listes vides, même sur un
+        // tracé non vide. Ce couple est une absence de données, pas un masque désaligné.
+        if (values.isEmpty() && known?.isEmpty() == true) {
+            return SurfaceSelection(emptyList(), null, emptyList(), false)
+        }
+        if (known != null && known.size != pointCount) {
+            throw SurfaceDataException("Il faut un masque de revêtement par point")
+        }
+        val surfaces = if (values.size == pointCount) values else emptyList()
+        val mask = known ?: List(surfaces.size) { true }
+        val actualKnown = if (surfaces.isEmpty()) emptyList() else mask
+        val actualComplete = if (surfaces.isEmpty()) false else {
+            val expected = actualKnown.isNotEmpty() && actualKnown.all { it }
+            val state = complete ?: expected
+            if (state != expected) throw SurfaceDataException("État de revêtement incomplet incohérent")
+            state
+        }
+        val actualProvider = if (actualKnown.any { it }) SurfaceProviders.normalize(provider, true) else null
+        return SurfaceSelection(surfaces, actualProvider, actualKnown, actualComplete)
+    }
+}
+
 /** Progression pure partagée par le détail, l'aperçu et leurs tests JVM. */
 data class SurfaceProgress(
     val done: Int,
@@ -158,6 +189,55 @@ data class SurfaceProgress(
     }
 
     val percent: Int get() = if (total == 0) 100 else (done * 100 / total).coerceIn(0, 100)
+}
+
+/** Donnée de tracé ou de revêtement invalide, distincte d'un défaut de programmation. */
+class SurfaceDataException(message: String) : IllegalArgumentException(message)
+
+/** Lecture plein écran explicite : le repli cached ne doit jamais effacer [error]. */
+data class SurfaceRead<out T>(val value: T?, val error: Throwable? = null)
+
+/** Préparation des revêtements : les données invalides sont signalées, pas les bugs inattendus. */
+object SurfacePreparation {
+    const val UNAVAILABLE_MESSAGE = "Revêtement indisponible"
+
+    /** Message pour une entrée ou un état de revêtement invalide ; null pour une erreur à relancer. */
+    fun message(error: Throwable): String? = when (error) {
+        is SurfaceDataException -> UNAVAILABLE_MESSAGE
+        is OsmSurfacesException -> when (error.kind) {
+            OsmSurfacesException.Kind.INPUT,
+            OsmSurfacesException.Kind.TOO_LONG -> UNAVAILABLE_MESSAGE
+            else -> null // LOCAL peut signaler une incompatibilité de programmation : ne pas l'avaler.
+        }
+        else -> null
+    }
+
+    /** Exécute une préparation bornée et retourne l'erreur de données sans masquer les autres défauts. */
+    fun <T> attempt(block: () -> T): Result<T> {
+        try {
+            return Result.success(block())
+        } catch (error: Throwable) {
+            if (message(error) == null) throw error
+            return Result.failure(error)
+        }
+    }
+
+    /**
+     * Décision pure d'une lecture de tracé. Hors plein écran, toute erreur est relancée comme
+     * historiquement. Au plein écran, seule une donnée de revêtement invalide peut utiliser le
+     * cached ; l'erreur reste dans le résultat et n'est jamais convertie en succès. Sans cached,
+     * la lecture reste explicitement en échec. Les autres exceptions sont toujours relancées.
+     */
+    fun <T> read(loaded: Result<T>, cached: T?, fullScreen: Boolean): SurfaceRead<T> {
+        if (loaded.isSuccess) return SurfaceRead(loaded.getOrThrow())
+        val error = loaded.exceptionOrNull()!!
+        if (!fullScreen || message(error) == null) throw error
+        return SurfaceRead(cached, error)
+    }
+
+    /** Message réseau habituel ; seule une donnée locale invalide reçoit le message générique. */
+    fun userMessage(error: Throwable): String =
+        if (error is SurfaceDataException) UNAVAILABLE_MESSAGE else OsmSurfaces.userMessage(error)
 }
 
 /** Textes courts de progression, sans dépendance Android. */
@@ -562,7 +642,35 @@ object OsmSurfaceSections {
          */
         val ownedFrom: Int get() = if (from == 0) from else from + 1
 
-        fun owns(index: Int): Boolean = index in ownedFrom..to
+        fun owns(index: Int): Boolean = index in inspectedRange(this)
+    }
+
+    /** Plage à inspecter ; une jonction dégénérée retombe sur son unique point, jamais sur 5..4. */
+    private fun inspectedRange(section: Section): IntRange =
+        if (section.ownedFrom <= section.to) section.ownedFrom..section.to else section.from..section.to
+
+    /** Vrai si au moins un indice à charger dans cette section n'a pas encore de réponse. */
+    fun needsLoading(section: Section, existing: List<Boolean>): Boolean =
+        inspectedRange(section).any { index -> existing.getOrElse(index) { false } != true }
+
+    /** Nombre de sections entièrement connues ; une plage vide ne produit jamais un faux all=true. */
+    fun loadedCount(sections: List<Section>, existing: List<Boolean>): Int =
+        sections.count { section ->
+            inspectedRange(section).all { index -> existing.getOrElse(index) { false } }
+        }
+
+    /** Filtre un plan déjà calculé ; le total et les numéros restent ceux du trajet complet. */
+    fun missing(
+        all: List<Section>,
+        existing: List<Boolean>?,
+        complete: Boolean = existing?.isNotEmpty() == true && existing.all { it },
+    ): List<Section> {
+        if (all.isEmpty()) return emptyList()
+        if (existing == null) return all
+        if (complete && existing.all { it }) return emptyList()
+        // Une section déjà entièrement connue n'est jamais redemandée. Une plage partiellement connue
+        // est reprise en entier : la fusion conservera les valeurs validées aux jonctions.
+        return all.filter { section -> needsLoading(section, existing) }
     }
 
     @JvmOverloads
@@ -575,14 +683,7 @@ object OsmSurfaceSections {
     ): List<Section> {
         validate(lat, lon, cum, existing)
         if (lat.isEmpty() || (complete && existing?.all { it } == true)) return emptyList()
-        val all = split(lat, lon, cum)
-        if (existing == null) return all
-        // Une section déjà entièrement connue n'est jamais redemandée. Une plage partiellement connue
-        // est reprise en entier : la fusion conservera les valeurs validées aux jonctions.
-        // Le total et les numéros restent ceux du plan complet : X/Y désigne tout le trajet.
-        return all.filter { section ->
-            (section.ownedFrom..section.to).any { index -> existing.getOrElse(index) { false } != true }
-        }
+        return missing(split(lat, lon, cum), existing, complete)
     }
 
     /** Toutes les sections, même celles déjà connues ; utile pour assembler et tester les jonctions. */
@@ -594,11 +695,8 @@ object OsmSurfaceSections {
     private fun split(lat: DoubleArray, lon: DoubleArray, cum: DoubleArray): List<Section> {
         val n = lat.size
         if (n == 1) return listOf(Section(1, 1, 0, 0, 0.0, 0.0, 0, 0))
-        val total = (cum.last() / SECTION_M).toInt().coerceAtLeast(0) + 1
-        require(total <= MAX_SECTIONS) { "Tracé trop découpé" }
-        val bounds = ArrayList<Section>(total)
+        val bounds = ArrayList<Section>()
         var from = 0
-        var number = 1
         while (from < n) {
             val target = cum[from] + SECTION_M
             var to = from
@@ -607,10 +705,13 @@ object OsmSurfaceSections {
             // Un intervalle GPX plus long que 5 km ne peut pas être coupé sans inventer un indice :
             // on l'inclut entier (OverpassQuery.sample l'interpolera) et on garantit surtout l'avance.
             if (to == from && from < n - 1) to = from + 1
+            if (bounds.size >= MAX_SECTIONS) throw SurfaceDataException("Tracé trop découpé")
             val queryFrom = geographicStart(lat, lon, cum, from, if (from == 0) 0 else from - 1)
             val queryTo = geographicEnd(lat, lon, cum, to)
-            bounds += Section(number, total, from, to, cum[from], cum[to], queryFrom, queryTo)
-            number++
+            // Le total dépend des intervalles réellement présents, pas seulement de la distance :
+            // un GPX clairsemé peut produire bien plus de sections que la distance / 5 km.
+            bounds += Section(bounds.size + 1, bounds.size + 1,
+                from, to, cum[from], cum[to], queryFrom, queryTo)
             if (to >= n - 1) break
             // Le point d'arrivée reste dans la section suivante : au moins un indice de chevauchement.
             from = to
@@ -681,13 +782,21 @@ object OsmSurfaceSections {
         cum: DoubleArray,
         existing: List<Boolean>?,
     ) {
-        require(lat.size == lon.size && lat.size == cum.size) { "Coordonnées et distances doivent être alignées" }
-        require(lat.size <= MAX_POINTS) { "Tracé contenant trop de points" }
-        require(existing == null || existing.size == lat.size) { "Masque existant mal aligné" }
+        if (lat.size != lon.size || lat.size != cum.size) {
+            throw SurfaceDataException("Coordonnées et distances doivent être alignées")
+        }
+        if (lat.size > MAX_POINTS) throw SurfaceDataException("Tracé contenant trop de points")
+        if (existing != null && existing.size != lat.size) {
+            throw SurfaceDataException("Masque existant mal aligné")
+        }
         var previous = 0.0
         for (i in lat.indices) {
-            require(OsmGeo.valid(OsmPoint(lat[i], lon[i]))) { "Coordonnée invalide au point $i" }
-            require(cum[i].isFinite() && cum[i] >= previous) { "Distances cumulées invalides au point $i" }
+            if (!OsmGeo.valid(OsmPoint(lat[i], lon[i]))) {
+                throw SurfaceDataException("Coordonnée invalide au point $i")
+            }
+            if (!cum[i].isFinite() || cum[i] < previous) {
+                throw SurfaceDataException("Distances cumulées invalides au point $i")
+            }
             previous = cum[i]
         }
     }
@@ -792,11 +901,19 @@ object Surfaces {
      * Liste vide si aucun segment valide n'est fourni.
      */
     fun toPerPoint(segments: List<SurfaceSegment>, pointCount: Int): List<SurfaceKind> {
-        val normalized = normalize(segments, pointCount)
-        if (normalized.isEmpty()) return emptyList()
-        val out = ArrayList<SurfaceKind>(pointCount)
-        for (segment in normalized) for (i in segment.from..segment.to) out += segment.kind
-        return out
+        if (pointCount <= 0 || segments.isEmpty()) return emptyList()
+        // Une seule liste mutable : pas de tableau temporaire de normalize, de compression en
+        // segments puis de seconde liste pour la décompression.
+        val points = MutableList(pointCount) { SurfaceKind.UNKNOWN }
+        var valid = false
+        for (segment in segments) {
+            if (segment.from > segment.to || segment.to < 0 || segment.from >= pointCount) continue
+            valid = true
+            val from = segment.from.coerceAtLeast(0)
+            val to = segment.to.coerceAtMost(pointCount - 1)
+            for (i in from..to) points[i] = segment.kind
+        }
+        return if (valid) points else emptyList()
     }
 
     /** Compresse les valeurs consécutives identiques en segments triés à bornes inclusives. */

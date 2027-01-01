@@ -123,19 +123,13 @@ class RideTrack(
         known: BooleanArray? = null,
         complete: Boolean? = null,
     ): RideTrack = apply {
-        if (known != null && known.size != size) {
-            throw IllegalArgumentException("Il faut un masque de revêtement par point")
-        }
-        surfaces = if (values.size == size) values else emptyList()
-        val mask = known ?: BooleanArray(surfaces.size) { true }
-        surfaceKnown = if (surfaces.isEmpty()) BooleanArray(0) else mask
-        surfaceComplete = if (surfaces.isEmpty()) false else {
-            val expected = surfaceKnown.isNotEmpty() && surfaceKnown.all { it }
-            val state = complete ?: expected
-            require(state == expected) { "État de revêtement incomplet incohérent" }
-            state
-        }
-        surfaceProvider = if (surfaceKnown.any { it }) SurfaceProviders.normalize(provider, true) else null
+        // Valider et calculer tout avant de publier : une erreur ne doit pas effacer les sections
+        // déjà affichées ni laisser des valeurs et un masque de générations différentes.
+        val selection = SurfaceAttachment.validated(size, values, provider, known?.toList(), complete)
+        surfaces = selection.surfaces
+        surfaceKnown = selection.known.toBooleanArray()
+        surfaceComplete = selection.complete
+        surfaceProvider = selection.provider
     }
 
     fun hasKnownSurfaces(): Boolean = Surfaces.hasKnown(size, surfaces, surfaceKnown.toList())

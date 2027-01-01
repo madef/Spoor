@@ -394,27 +394,42 @@ class RouteActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(root) })
 
         thread(name = "lecture-itineraire") {
-            val loadedRoute = routes.load(id)
+            // Capture ciblée sur la construction du Route : un ancien masque incohérent ne doit pas
+            // tuer ce fil. Les erreurs inattendues restent relancées.
+            val loaded = SurfacePreparation.attempt { routes.load(id) }
+            loaded.exceptionOrNull()?.let(::showSurfacePreparationError)
+            val loadedRoute = loaded.getOrNull()
+            route = loadedRoute
+            // Construire le tracé une seule fois ; seule l'attache du revêtement est capturée.
+            // Si elle est invalide, le GPX reste affichable sans le mode Revêtement.
             val loadedTrack = loadedRoute?.let {
                 Dem.init(this)
                 RideTrack.fromPoints(it.lat, it.lon, it.ele)
-                    .withSurfaces(it.surfaces, it.surfaceProvider, it.surfaceKnown, it.surfaceComplete)
-                    .also { t -> TrackCache.put("route:$id", t) }
             }
-            route = loadedRoute
+            val prepared = if (loadedRoute != null && loadedTrack != null) SurfacePreparation.attempt {
+                loadedTrack.withSurfaces(loadedRoute.surfaces, loadedRoute.surfaceProvider,
+                    loadedRoute.surfaceKnown, loadedRoute.surfaceComplete)
+                TrackCache.put("route:$id", loadedTrack)
+            } else Result.success(Unit)
+            prepared.exceptionOrNull()?.let(::showSurfacePreparationError)
             track = loadedTrack
             if (loadedTrack?.has(TrackMode.SURFACE) == true) mode = TrackMode.SURFACE
             // Une seule reprise automatique à l'ouverture ; une section complète n'est jamais redemandée.
-            val initialFetch = if (loadedRoute != null && loadedTrack != null &&
+            val initialFetch = if (loadedRoute != null && loadedTrack != null && loaded.isSuccess && prepared.isSuccess &&
                 loadedRoute.surfaceProvider != SurfaceProviders.KOMOOT &&
                 !loadedRoute.hasCompleteSurfaces()) {
-                prepareSurfaceRequest(loadedRoute, loadedTrack, automatic = true)
+                SurfacePreparation.attempt {
+                    prepareSurfaceRequest(loadedRoute, loadedTrack, automatic = true)
+                }.also { result ->
+                    result.exceptionOrNull()?.let(::showSurfacePreparationError)
+                }.getOrNull()
             } else null
             main.post {
                 if (destroyed || isDestroyed) return@post
                 if (initialFetch != null) initialStatus.text = "Chargement du revêtement OpenStreetMap…"
                 if (loadedRoute == null || loadedTrack == null) {
-                    initialStatus.text = "Fichier introuvable ou illisible."
+                    initialStatus.text = if (loaded.isSuccess) "Fichier introuvable ou illisible."
+                    else SurfacePreparation.UNAVAILABLE_MESSAGE
                     turnsBox.removeAllViews()
                     return@post
                 }
@@ -512,6 +527,7 @@ class RouteActivity : Activity() {
         val cum: DoubleArray,
         val fingerprint: SurfaceFingerprint,
         val sections: List<OsmSurfaceSections.Section>,
+        val allSections: List<OsmSurfaceSections.Section>,
         val totalSections: Int,
         val initiallyDone: Int,
     )
@@ -531,27 +547,43 @@ class RouteActivity : Activity() {
         val known = currentTrack.surfaceKnown.toList().takeIf { it.size == currentTrack.size }
             ?: List(currentTrack.size) { false }
         val all = OsmSurfaceSections.all(currentTrack.lat, currentTrack.lon, currentTrack.cum)
-        val missing = OsmSurfaceSections.plan(currentTrack.lat, currentTrack.lon, currentTrack.cum,
-            known, currentTrack.surfaceComplete)
+        val missing = OsmSurfaceSections.missing(all, known, currentTrack.surfaceComplete)
         if (missing.isEmpty()) {
             surfaceError = null
             surfaceProgress = null
             return null
         }
-        val done = all.count { section -> (section.ownedFrom..section.to).all { known.getOrElse(it) { false } } }
+        val done = OsmSurfaceSections.loadedCount(all, known)
         surfaceLoading = true
         surfaceError = null
         surfaceProgress = SurfaceProgress(done, all.size, done > 0)
         val request = ++surfaceRequest
         return SurfaceRequest(request, currentRoute, currentTrack,
             currentTrack.lat.copyOf(), currentTrack.lon.copyOf(), currentTrack.cum.copyOf(), fingerprint,
-            missing, all.size, done)
+            missing, all, all.size, done)
+    }
+
+    private fun showSurfacePreparationError(error: Throwable, requestId: Int? = null) {
+        val message = SurfacePreparation.message(error) ?: return
+        if (requestId != null && requestId == surfaceRequest) surfaceRequest++ // Seule la requête en échec est invalidée.
+        surfaceLoading = false
+        surfaceError = message
+        main.post {
+            if (!destroyed && !isDestroyed) {
+                initialStatus.text = SurfacePreparation.UNAVAILABLE_MESSAGE
+                renderRoute()
+            }
+        }
     }
 
     private fun fetchSurfaces(automatic: Boolean) {
         val currentRoute = route ?: return
         val currentTrack = track ?: return
-        val request = prepareSurfaceRequest(currentRoute, currentTrack, automatic) ?: run {
+        val prepared = SurfacePreparation.attempt {
+            prepareSurfaceRequest(currentRoute, currentTrack, automatic)
+        }
+        prepared.exceptionOrNull()?.let(::showSurfacePreparationError)
+        val request = prepared.getOrNull() ?: run {
             if (!surfaceLoading) applyMode()
             return
         }
@@ -589,13 +621,18 @@ class RouteActivity : Activity() {
                     // Le Route relu est dans le même sens que la requête, y compris pour « -inv ».
                     if (!refreshed.coordinates.matches(SurfaceCoordinates(request.lat, request.lon))) return@post
                     route = refreshed
-                    request.track.withSurfaces(refreshed.surfaces, refreshed.surfaceProvider,
-                        refreshed.surfaceKnown, refreshed.surfaceComplete)
-                    TrackCache.putSurfaces("route:$routeId", request.track, refreshed.surfaces,
-                        refreshed.surfaceProvider, refreshed.surfaceKnown, refreshed.surfaceComplete)
-                    val done = OsmSurfaceSections.all(request.lat, request.lon, request.cum).count { section ->
-                        (section.ownedFrom..section.to).all { refreshed.surfaceKnown.getOrElse(it) { false } }
+                    val attached = SurfacePreparation.attempt {
+                        request.track.withSurfaces(refreshed.surfaces, refreshed.surfaceProvider,
+                            refreshed.surfaceKnown, refreshed.surfaceComplete)
+                        TrackCache.putSurfaces("route:$routeId", request.track, refreshed.surfaces,
+                            refreshed.surfaceProvider, refreshed.surfaceKnown, refreshed.surfaceComplete)
                     }
+                    if (attached.isFailure) {
+                        showSurfacePreparationError(attached.exceptionOrNull()!!, request.id)
+                        return@post
+                    }
+                    val done = OsmSurfaceSections.loadedCount(request.allSections,
+                        refreshed.surfaceKnown.toList())
                     surfaceProgress = SurfaceProgress(done, request.totalSections,
                         done < request.totalSections, currentSection = result.section.number.takeIf {
                             done < request.totalSections
@@ -614,7 +651,7 @@ class RouteActivity : Activity() {
             val current = track
             val hasPartial = current?.hasKnownSurfaces() == true && current.hasCompleteSurfaces() != true
             if (failure != null) {
-                surfaceError = OsmSurfaces.userMessage(failure)
+                surfaceError = SurfacePreparation.userMessage(failure)
                 // Conserver les sections précédentes ; SLOPE seulement sans aucune donnée connue.
                 mode = if (current?.hasKnownSurfaces() == true) TrackMode.SURFACE else TrackMode.SLOPE
             } else if (current?.hasCompleteSurfaces() == true) {
@@ -631,7 +668,9 @@ class RouteActivity : Activity() {
 
     private fun openFullScreen() {
         val t = track ?: return
-        TrackCache.put("route:$routeId", t)
+        SurfacePreparation.attempt {
+            TrackCache.put("route:$routeId", t)
+        }.exceptionOrNull()?.let(::showSurfacePreparationError)
         startActivity(Intent(this, RideMapActivity::class.java)
             .putExtra(RideMapActivity.EXTRA_NAME, "route:$routeId")
             .putExtra(RideMapActivity.EXTRA_MODE, mode.name))

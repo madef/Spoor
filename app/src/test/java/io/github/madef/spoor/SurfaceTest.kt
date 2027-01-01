@@ -853,6 +853,233 @@ class SurfaceTest {
     }
 
     @Test
+    fun preparationSignaleLesDonneesInvalidesSansMasquerUnBug() {
+        val invalid = SurfacePreparation.attempt<Int> {
+            throw SurfaceDataException("masque invalide")
+        }
+        assertTrue(invalid.isFailure)
+        assertEquals(SurfacePreparation.UNAVAILABLE_MESSAGE,
+            SurfacePreparation.message(invalid.exceptionOrNull()!!))
+
+        val bug = IllegalStateException("index invalide")
+        try {
+            SurfacePreparation.attempt<Unit> { throw bug }
+            org.junit.Assert.fail("Un bug de programmation doit être relancé")
+        } catch (expected: IllegalStateException) {
+            assertEquals(bug, expected)
+        }
+        try {
+            SurfacePreparation.attempt<Unit> { throw IllegalArgumentException("bug") }
+            org.junit.Assert.fail("Une IllegalArgumentException générique n'est pas une donnée invalide")
+        } catch (expected: IllegalArgumentException) {
+            assertEquals("bug", expected.message)
+        }
+        val local = OsmSurfacesException("section incompatible", kind = OsmSurfacesException.Kind.LOCAL)
+        try {
+            SurfacePreparation.attempt<Unit> { throw local }
+            org.junit.Assert.fail("Une erreur LOCAL de programmation ne doit pas être avalée")
+        } catch (expected: OsmSurfacesException) {
+            assertEquals(local, expected)
+        }
+    }
+
+    @Test
+    fun preparationCaptureInputEtTooLongMaisPasLesErreursReseau() {
+        listOf(OsmSurfacesException.Kind.INPUT, OsmSurfacesException.Kind.TOO_LONG).forEach { kind ->
+            val error = OsmSurfacesException("données invalides", kind = kind)
+            val result = SurfacePreparation.attempt<String> { throw error }
+            assertTrue(result.isFailure)
+            assertEquals(error, result.exceptionOrNull())
+        }
+        val network = OsmSurfacesException("réseau", kind = OsmSurfacesException.Kind.NETWORK)
+        try {
+            SurfacePreparation.attempt<Unit> { throw network }
+            org.junit.Assert.fail("Une erreur réseau ne doit pas être prise pour un revêtement invalide")
+        } catch (expected: OsmSurfacesException) {
+            assertEquals(network, expected)
+        }
+    }
+
+    @Test
+    fun lecturePleinEcranConserveLeCacheMaisJamaisLErreurCommeSucces() {
+        val error = SurfaceDataException("revêtements invalides")
+        val loaded = SurfacePreparation.attempt<String> { throw error }
+        val withCache = SurfacePreparation.read(loaded, "tracé cached", fullScreen = true)
+        assertEquals("tracé cached", withCache.value)
+        assertEquals(error, withCache.error)
+        assertEquals(SurfacePreparation.UNAVAILABLE_MESSAGE,
+            SurfacePreparation.message(withCache.error!!))
+
+        val withoutCache = SurfacePreparation.read(loaded, null, fullScreen = true)
+        assertEquals(null, withoutCache.value)
+        assertEquals(error, withoutCache.error)
+    }
+
+    @Test
+    fun lecturePleinEcranSignaleInputEtTooLongSansLesConvertirEnSucces() {
+        listOf(OsmSurfacesException.Kind.INPUT, OsmSurfacesException.Kind.TOO_LONG).forEach { kind ->
+            val error = OsmSurfacesException("données invalides", kind = kind)
+            val read = SurfacePreparation.read(
+                Result.failure<String>(error), "tracé cached", fullScreen = true)
+            assertEquals("tracé cached", read.value)
+            assertEquals(error, read.error)
+            assertEquals(SurfacePreparation.UNAVAILABLE_MESSAGE,
+                SurfacePreparation.message(read.error!!))
+        }
+    }
+
+    @Test
+    fun lectureHistoriqueRelanceMemeUneErreurDeSurfaces() {
+        val error = SurfaceDataException("revêtements invalides")
+        val loaded = SurfacePreparation.attempt<String> { throw error }
+        try {
+            SurfacePreparation.read(loaded, "tracé cached", fullScreen = false)
+            org.junit.Assert.fail("get ne doit pas avaler SurfaceDataException")
+        } catch (expected: SurfaceDataException) {
+            assertEquals(error, expected)
+        }
+    }
+
+    @Test
+    fun lecturePleinEcranRelanceLesErreursGeneriquesEtLocales() {
+        val generic = IllegalArgumentException("GPX ou bug générique")
+        try {
+            SurfacePreparation.read(Result.failure<String>(generic), "cached", fullScreen = true)
+            org.junit.Assert.fail("Une IllegalArgumentException générique doit être relancée")
+        } catch (expected: IllegalArgumentException) {
+            assertEquals(generic, expected)
+        }
+
+        val local = OsmSurfacesException("section incompatible",
+            kind = OsmSurfacesException.Kind.LOCAL)
+        try {
+            SurfacePreparation.read(Result.failure<String>(local), "cached", fullScreen = true)
+            org.junit.Assert.fail("Une erreur LOCAL doit être relancée")
+        } catch (expected: OsmSurfacesException) {
+            assertEquals(local, expected)
+        }
+    }
+
+    @Test
+    fun lectureReussieNeConserveNiCacheNiErreur() {
+        val read = SurfacePreparation.read(Result.success("nouveau"), "cached", fullScreen = true)
+        assertEquals("nouveau", read.value)
+        assertEquals(null, read.error)
+    }
+
+    @Test
+    fun masqueDeRouteIncoherentEstUneErreurDeDonneesCapturee() {
+        val invalid = SurfacePreparation.attempt {
+            Route("r", "Test", "GPX",
+                doubleArrayOf(45.0, 45.001), doubleArrayOf(6.0, 6.001), null,
+                listOf(SurfaceKind.ASPHALT), surfaceKnown = BooleanArray(0))
+        }
+        assertTrue(invalid.isFailure)
+        assertTrue(invalid.exceptionOrNull() is SurfaceDataException)
+        assertEquals(SurfacePreparation.UNAVAILABLE_MESSAGE,
+            SurfacePreparation.message(invalid.exceptionOrNull()!!))
+    }
+
+    @Test
+    fun attachementIncoherentEstRefuseSansPublierUnFauxEtat() {
+        val initial = SurfaceAttachment.validated(2,
+            listOf(SurfaceKind.ASPHALT, SurfaceKind.GRAVEL), SurfaceProviders.OPEN_STREET_MAP,
+            listOf(true, false), complete = false)
+        assertEquals(listOf(true, false), initial.known)
+        assertFalse(initial.complete)
+
+        val invalid = SurfacePreparation.attempt {
+            SurfaceAttachment.validated(2, listOf(SurfaceKind.DIRT, SurfaceKind.DIRT),
+                SurfaceProviders.OPEN_STREET_MAP, listOf(false, false), complete = true)
+        }
+        assertTrue(invalid.exceptionOrNull() is SurfaceDataException)
+        // Le résultat précédent reste intact : l'appelant ne publie qu'un validated réussi.
+        assertEquals(listOf(SurfaceKind.ASPHALT, SurfaceKind.GRAVEL), initial.surfaces)
+        assertEquals(listOf(true, false), initial.known)
+        assertFalse(initial.complete)
+    }
+
+    @Test
+    fun absenceDeRevetementAccepteUnMasqueVideSurUnTraceNonVide() {
+        val selection = SurfaceAttachment.validated(3, emptyList(), null, emptyList(), false)
+        assertEquals(SurfaceSelection(emptyList(), null, emptyList(), false), selection)
+    }
+
+    @Test
+    fun valeursAligneesAvecMasqueVideSontRefusees() {
+        val invalid = SurfacePreparation.attempt {
+            SurfaceAttachment.validated(3, List(3) { SurfaceKind.ASPHALT },
+                SurfaceProviders.OPEN_STREET_MAP, emptyList(), null)
+        }
+        assertTrue(invalid.exceptionOrNull() is SurfaceDataException)
+    }
+
+    @Test
+    fun masqueNonVideMalAligneResteRefuseMemeSansValeurs() {
+        val invalid = SurfacePreparation.attempt {
+            SurfaceAttachment.validated(3, emptyList(), null, listOf(true), null)
+        }
+        assertTrue(invalid.exceptionOrNull() is SurfaceDataException)
+    }
+
+    @Test
+    fun restaurationDuPleinEcranAttacheUneAbsenceDeRevetementSansErreur() {
+        val lat = doubleArrayOf(45.0, 45.001, 45.002)
+        val lon = doubleArrayOf(6.0, 6.001, 6.002)
+        val restored = SurfaceSources.restore(lat, lon, emptyList(), null,
+            lat.copyOf(), lon.copyOf(), emptyList(), null,
+            known = emptyList(), cachedKnown = emptyList(),
+            complete = false, cachedComplete = false)
+        val attached = SurfacePreparation.attempt {
+            SurfaceAttachment.validated(lat.size, restored.surfaces, restored.provider,
+                restored.known, restored.complete)
+        }
+        assertTrue(attached.isSuccess)
+        assertEquals(SurfaceSelection(emptyList(), null, emptyList(), false), attached.getOrThrow())
+    }
+
+    @Test
+    fun restaurationInvalideDuPleinEcranEstSignaleeCommeDonneeInvalide() {
+        val lat = doubleArrayOf(45.0, 45.001, 45.002)
+        val lon = doubleArrayOf(6.0, 6.001, 6.002)
+        val values = List(3) { SurfaceKind.ASPHALT }
+        val restored = SurfaceSources.restore(lat, lon,
+            values, SurfaceProviders.OPEN_STREET_MAP, lat.copyOf(), lon.copyOf(),
+            emptyList(), null,
+            known = emptyList(), cachedKnown = emptyList(),
+            complete = false, cachedComplete = false)
+        assertEquals(values, restored.surfaces)
+        assertTrue(restored.known.isEmpty())
+
+        val attached = SurfacePreparation.attempt {
+            SurfaceAttachment.validated(lat.size, restored.surfaces, restored.provider,
+                restored.known, restored.complete)
+        }
+        assertTrue(attached.exceptionOrNull() is SurfaceDataException)
+        assertEquals(SurfacePreparation.UNAVAILABLE_MESSAGE,
+            SurfacePreparation.message(attached.exceptionOrNull()!!))
+    }
+
+    @Test
+    fun restaurationPartielleDuPleinEcranResteAcceptee() {
+        val lat = doubleArrayOf(45.0, 45.001, 45.002)
+        val lon = doubleArrayOf(6.0, 6.001, 6.002)
+        val cached = SurfaceSelection(
+            listOf(SurfaceKind.ASPHALT, SurfaceKind.GRAVEL, SurfaceKind.UNKNOWN),
+            SurfaceProviders.OPEN_STREET_MAP, listOf(true, true, false), false)
+        val restored = SurfaceSources.restore(lat, lon, emptyList(), null,
+            lat.copyOf(), lon.copyOf(), cached.surfaces, cached.provider,
+            known = emptyList(), cachedKnown = cached.known,
+            complete = false, cachedComplete = false)
+        val attached = SurfacePreparation.attempt {
+            SurfaceAttachment.validated(lat.size, restored.surfaces, restored.provider,
+                restored.known, restored.complete)
+        }
+        assertTrue(attached.isSuccess)
+        assertEquals(cached, attached.getOrThrow())
+    }
+
+    @Test
     fun empreinteChangeAvecLeGpxEtContientLaTaille() {
         val first = SurfaceFingerprint.of("<gpx>un</gpx>")
         val same = SurfaceFingerprint.of("<gpx>un</gpx>")
