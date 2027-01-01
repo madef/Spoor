@@ -500,11 +500,10 @@ object SurfaceStorage {
         val surfaces = if (reversed) Surfaces.reversed(forward) else forward
         val hasKnown = known.any { it }
         val normalizedProvider = SurfaceProviders.normalize(provider, hasKnown)
-        // L'indice initial n'a pas d'intervalle et n'est pas réversible (comme pour Surfaces.reversed).
-        // L'état complet est donc recalculé dans l'orientation réellement retournée, sans réutiliser
-        // aveuglément le drapeau du sens GPX.
-        val complete = known.isNotEmpty() && known.all { it }
-        return StoredSurfaceData(surfaces, normalizedProvider, known, complete)
+        // L'état complet est une propriété logique du chargement, pas une propriété de l'orientation.
+        // Le point initial n'a pas d'intervalle et peut disparaître lors de l'inversion du masque ;
+        // conserver le drapeau évite de transformer un trajet partiel en trajet complètement chargé.
+        return StoredSurfaceData(surfaces, normalizedProvider, known, storedComplete)
     }
 
     private fun jsonString(value: String): String = buildString {

@@ -389,8 +389,9 @@ class RouteFileStoreTest {
             // Seuls les intervalles sont réversibles, comme pour Surfaces.reversed : aucune connaissance
             // n'est inventée au point initial lors de l'aller-retour de persistance.
             assertEquals(forward.surfaceKnown.last(), reverse.surfaceKnown.first())
-            assertEquals(reverse.surfaceComplete, reverse.surfaceKnown.all { it })
-            assertEquals(forward.surfaceComplete, forward.surfaceKnown.all { it })
+            assertEquals(forward.surfaceComplete, reverse.surfaceComplete)
+            assertFalse(forward.surfaceComplete)
+            assertFalse(reverse.surfaceComplete)
         } finally {
             dir.deleteRecursively()
         }
@@ -533,6 +534,7 @@ class RouteFileStoreTest {
             assertEquals(Surfaces.reversedKnown(known), forward.surfaceKnown.toList())
             assertFalse(forward.hasCompleteSurfaces())
             assertFalse(reverse.hasCompleteSurfaces())
+            assertEquals(forward.surfaceComplete, reverse.surfaceComplete)
             for (interval in 0 until forward.size - 1) {
                 assertEquals(forward.surfaceKnown[interval + 1],
                     reverse.surfaceKnown[forward.size - 1 - interval])
