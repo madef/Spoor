@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -273,6 +274,296 @@ class RouteFileStoreTest {
         }
     }
 
+    @Test
+    fun sectionsSuccessivesFusionneesSurVraisFichiersPuisReluesParUneNouvelleInstance() {
+        val (dir, store) = temporaryStore()
+        try {
+            val gpx = longTestGpx("sections", count = 6)
+            val imported = store.importGpx(gpx, "Sections", "GPX", "route-sections").route
+            val sections = OsmSurfaceSections.all(imported.lat, imported.lon, imported.cum)
+            assertTrue(sections.size >= 2)
+            val fingerprint = SurfaceFingerprint.of(gpx)
+
+            val first = sections.first()
+            val firstValues = List(first.queryTo - first.queryFrom + 1) { SurfaceKind.ASPHALT }
+            val afterFirst = store.mergeSurfaces("route-sections", first, firstValues,
+                first.queryFrom, fingerprint)!!
+            assertTrue(afterFirst.hasKnownSurfaces())
+            assertFalse(afterFirst.hasCompleteSurfaces())
+            assertTrue(File(dir, "revetement-route-sections.json").readText().contains("\"version\":4"))
+            assertTrue(File(dir, "revetement-route-sections.json").readText().contains("\"known\":"))
+
+            // La reprise ne retient que les plages possédées encore inconnues, pas la section 1.
+            val missing = OsmSurfaceSections.plan(afterFirst.lat, afterFirst.lon, afterFirst.cum,
+                afterFirst.surfaceKnown.toList(), afterFirst.surfaceComplete)
+            assertEquals(sections.drop(1), missing)
+
+            for (section in missing) {
+                val values = List(section.queryTo - section.queryFrom + 1) { index ->
+                    if (section.queryFrom + index == section.ownedFrom) SurfaceKind.DIRT else SurfaceKind.GRAVEL
+                }
+                store.mergeSurfaces("route-sections", section, values, section.queryFrom, fingerprint)!!
+            }
+            val reopened = RouteFileStore(dir, parseGpx = ::parseTestGpx)
+                .load("route-sections", "Sections", "GPX")!!
+            assertTrue(reopened.hasCompleteSurfaces())
+            assertTrue(reopened.surfaceKnown.all { it })
+            assertEquals(SurfaceKind.ASPHALT, reopened.surfaces[first.ownedFrom])
+            assertEquals(sections.drop(1).flatMap { section ->
+                (section.ownedFrom..section.to).map { index ->
+                    if (index == section.ownedFrom) SurfaceKind.DIRT else SurfaceKind.GRAVEL
+                }
+            }, sections.drop(1).flatMap { section ->
+                (section.ownedFrom..section.to).map { index -> reopened.surfaces[index] }
+            })
+            assertEquals(emptyList<OsmSurfaceSections.Section>(), OsmSurfaceSections.plan(
+                reopened.lat, reopened.lon, reopened.cum,
+                reopened.surfaceKnown.toList(), reopened.surfaceComplete))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fusionEnSensInverseConserveValeursEtMasqueSurLesMêmesIntervalles() {
+        val (dir, store) = temporaryStore()
+        try {
+            val gpx = longTestGpx("inverse-sections", count = 6)
+            val direct = store.importGpx(gpx, "Inverse", "GPX", "route-inverse").route
+            val backward = direct.reversed("route-inverse-inv")
+            val sections = OsmSurfaceSections.all(backward.lat, backward.lon, backward.cum)
+            assertTrue(sections.size >= 2)
+            val fingerprint = SurfaceFingerprint.of(gpx)
+            for ((index, section) in sections.withIndex()) {
+                val kind = if (index == 0) SurfaceKind.ASPHALT else SurfaceKind.GRAVEL
+                val values = List(section.queryTo - section.queryFrom + 1) { kind }
+                store.mergeSurfaces("route-inverse-inv", section, values, section.queryFrom, fingerprint)!!
+            }
+            val reopened = RouteFileStore(dir, parseGpx = ::parseTestGpx)
+            val forward = reopened.load("route-inverse", "Inverse", "GPX")!!
+            val reverse = reopened.load("route-inverse-inv", "Inverse", "GPX")!!
+            assertTrue(forward.hasCompleteSurfaces())
+            assertTrue(reverse.hasCompleteSurfaces())
+            assertEquals(Surfaces.reversed(forward.surfaces), reverse.surfaces)
+            assertEquals(Surfaces.reversedKnown(forward.surfaceKnown.toList()), reverse.surfaceKnown.toList())
+            for (interval in 0 until forward.size - 1) {
+                assertEquals(forward.surfaces[interval + 1], reverse.surfaces[forward.size - 1 - interval])
+                assertEquals(forward.surfaceKnown[interval + 1], reverse.surfaceKnown[forward.size - 1 - interval])
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun reprisePartielleEnSensInversePreserveLePointInitialEtSauteLesSectionsPresentes() {
+        val (dir, store) = temporaryStore()
+        try {
+            val gpx = longTestGpx("reprise-inverse", count = 6)
+            val direct = store.importGpx(gpx, "Reprise inverse", "GPX", "route-resume").route
+            val backward = direct.reversed("route-resume-inv")
+            val sections = OsmSurfaceSections.all(backward.lat, backward.lon, backward.cum)
+            assertTrue(sections.size >= 3)
+            val fingerprint = SurfaceFingerprint.of(gpx)
+            val first = sections.first()
+            val values = List(first.queryTo - first.queryFrom + 1) { SurfaceKind.ASPHALT }
+            store.mergeSurfaces("route-resume-inv", first, values, first.queryFrom, fingerprint)!!
+
+            val reopened = RouteFileStore(dir, parseGpx = ::parseTestGpx)
+            val forward = reopened.load("route-resume", "Reprise inverse", "GPX")!!
+            val reverse = reopened.load("route-resume-inv", "Reprise inverse", "GPX")!!
+            assertTrue(forward.surfaceKnown.any { it })
+            assertTrue(reverse.surfaceKnown.any { it })
+            assertFalse(forward.hasCompleteSurfaces())
+            assertFalse(reverse.hasCompleteSurfaces())
+            assertEquals(Surfaces.reversedKnown(forward.surfaceKnown.toList(), preserveInitial = true),
+                reverse.surfaceKnown.toList())
+            for (interval in 0 until forward.size - 1) {
+                assertEquals(forward.surfaceKnown[interval + 1],
+                    reverse.surfaceKnown[forward.size - 1 - interval])
+            }
+            val missing = OsmSurfaceSections.plan(reverse.lat, reverse.lon, reverse.cum,
+                reverse.surfaceKnown.toList(), reverse.surfaceComplete)
+            assertEquals(sections.drop(1), missing)
+            assertFalse(missing.contains(first))
+            // Le point initial inverse correspond au dernier point direct : il doit être connu aussi.
+            assertTrue(reverse.surfaceKnown.first())
+            assertTrue(forward.surfaceKnown.last())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun ancienJsonV3ResteEntièrementConnuEtNouveauGpxInvalideLesSections() {
+        val (dir, store) = temporaryStore()
+        try {
+            val oldGpx = testGpx("ancien-v3", 45.0)
+            store.importGpx(oldGpx, "Ancien", "GPX", "route-v3")
+            val fingerprint = SurfaceFingerprint.of(oldGpx)
+            val values = listOf(SurfaceKind.UNKNOWN, SurfaceKind.ASPHALT, SurfaceKind.GRAVEL)
+            val legacy = """{"version":3,"gpxSize":${fingerprint.size},"gpxSha256":"${fingerprint.sha256}","surfaceProvider":"OpenStreetMap","segments":[{"from":0,"to":0,"kind":"UNKNOWN"},{"from":1,"to":1,"kind":"ASPHALT"},{"from":2,"to":2,"kind":"GRAVEL"}]}"""
+            File(dir, "revetement-route-v3.json").writeText(legacy)
+            val old = RouteFileStore(dir, parseGpx = ::parseTestGpx).load("route-v3", "Ancien", "GPX")!!
+            assertEquals(values, old.surfaces)
+            assertEquals(List(3) { true }, old.surfaceKnown.toList())
+            assertTrue(old.hasCompleteSurfaces()) // UNKNOWN v3 est une vraie réponse, pas une attente.
+
+            val replacement = testGpx("nouveau-gpx", 46.0)
+            val replaced = store.importGpx(replacement, "Nouveau", "GPX", "route-v3").route
+            assertTrue(replaced.surfaces.isEmpty())
+            assertFalse(replaced.hasKnownSurfaces())
+            assertFalse(File(dir, "revetement-route-v3.json").exists())
+            assertNull(store.mergeSurfaces("route-v3", OsmSurfaceSections.all(
+                replaced.lat, replaced.lon, replaced.cum).first(),
+                List(replaced.size) { SurfaceKind.DIRT }, 0, fingerprint))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fusionRefuseEmpreinteObsolèteEtNécraseJamaisKomoot() {
+        val (dir, store) = temporaryStore()
+        try {
+            val gpx = testGpx("priorites", 45.0, count = 4)
+            val route = store.importGpx(gpx, "Priorités", "GPX", "route-priority").route
+            val section = OsmSurfaceSections.all(route.lat, route.lon, route.cum).first()
+            val values = List(section.queryTo - section.queryFrom + 1) { SurfaceKind.ASPHALT }
+            assertNull(store.mergeSurfaces("route-priority", section, values, section.queryFrom,
+                SurfaceFingerprint.of("autre generation")))
+
+            val points = parseTestGpx(gpx)
+            val komoot = List(points.lat.size) { SurfaceKind.GRAVEL }
+            store.importGpx(gpx, "Priorités", "Komoot", "route-priority",
+                perPointSurfaces = komoot, surfaceProvider = SurfaceProviders.KOMOOT,
+                displayedCoordinates = SurfaceCoordinates(points.lat, points.lon))
+            assertNull(store.mergeSurfaces("route-priority", section, values, section.queryFrom,
+                SurfaceFingerprint.of(gpx)))
+            val current = RouteFileStore(dir, parseGpx = ::parseTestGpx).load("route-priority", "Priorités", "Komoot")!!
+            assertEquals(komoot, current.surfaces)
+            assertEquals(SurfaceProviders.KOMOOT, current.surfaceProvider)
+            assertTrue(current.hasCompleteSurfaces())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun importPartielPuisReimportSansApportConserveLeMasque() {
+        val (dir, store) = temporaryStore()
+        try {
+            val gpx = testGpx("import-partiel", 45.0, count = 4)
+            val points = parseTestGpx(gpx)
+            val coordinates = SurfaceCoordinates(points.lat, points.lon)
+            val values = List(points.lat.size) { SurfaceKind.UNKNOWN }
+            val known = listOf(true, true, false, false)
+            store.importGpx(gpx, "Partiel", "GPX", "route-partial",
+                perPointSurfaces = values, surfaceProvider = SurfaceProviders.OPEN_STREET_MAP,
+                displayedCoordinates = coordinates, perPointSurfaceKnown = known, surfacesComplete = false)
+            val first = RouteFileStore(dir, parseGpx = ::parseTestGpx).load("route-partial", "Partiel", "GPX")!!
+            assertEquals(known, first.surfaceKnown.toList())
+            assertFalse(first.surfaceComplete)
+
+            store.importGpx(gpx, "Partiel", "GPX", "route-partial")
+            val second = RouteFileStore(dir, parseGpx = ::parseTestGpx).load("route-partial", "Partiel", "GPX")!!
+            assertEquals(known, second.surfaceKnown.toList())
+            assertFalse(second.surfaceComplete)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun saveSurfacesAvecMasqueFusionneLesEcrituresSuccessivesSansPerdreDeSection() {
+        val (dir, store) = temporaryStore()
+        try {
+            val gpx = testGpx("fusion-save", 45.0, count = 5)
+            val route = store.importGpx(gpx, "Fusion", "GPX", "route-save").route
+            val fingerprint = SurfaceFingerprint.of(gpx)
+            val firstValues = List(route.size) { SurfaceKind.UNKNOWN }
+            val firstKnown = listOf(true, true, false, false, false)
+            assertTrue(store.saveSurfaces("route-save", firstValues, SurfaceProviders.OPEN_STREET_MAP,
+                fingerprint, known = firstKnown, complete = false))
+            val secondValues = List(route.size) { SurfaceKind.GRAVEL }
+            val secondKnown = listOf(false, false, true, true, false)
+            assertTrue(store.saveSurfaces("route-save", secondValues, SurfaceProviders.OPEN_STREET_MAP,
+                fingerprint, known = secondKnown, complete = false))
+
+            val reopened = RouteFileStore(dir, parseGpx = ::parseTestGpx)
+                .load("route-save", "Fusion", "GPX")!!
+            assertEquals(listOf(true, true, true, true, false), reopened.surfaceKnown.toList())
+            assertEquals(SurfaceKind.UNKNOWN, reopened.surfaces[0])
+            assertEquals(SurfaceKind.GRAVEL, reopened.surfaces[2])
+            assertEquals(SurfaceKind.GRAVEL, reopened.surfaces[3])
+            assertFalse(reopened.hasCompleteSurfaces())
+            assertEquals(SurfaceProviders.OPEN_STREET_MAP, reopened.surfaceProvider)
+
+            // Une valeur concurrente sur une position déjà validée ne la remplace pas.
+            assertTrue(store.saveSurfaces("route-save", List(route.size) { SurfaceKind.DIRT },
+                SurfaceProviders.OPEN_STREET_MAP, fingerprint,
+                known = List(route.size) { true }, complete = true))
+            val final = RouteFileStore(dir, parseGpx = ::parseTestGpx).load("route-save", "Fusion", "GPX")!!
+            assertEquals(SurfaceKind.UNKNOWN, final.surfaces[0])
+            assertEquals(SurfaceKind.GRAVEL, final.surfaces[2])
+            assertEquals(SurfaceKind.DIRT, final.surfaces[4])
+            assertTrue(final.hasCompleteSurfaces())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun saveSurfacesPartielEnSensInverseRelitLeMemeMasqueDansLesDeuxSens() {
+        val (dir, store) = temporaryStore()
+        try {
+            val gpx = testGpx("save-inverse", 45.0, count = 5)
+            val direct = store.importGpx(gpx, "Save inverse", "GPX", "route-save").route
+            val backward = direct.reversed("route-save-inv")
+            val values = List(backward.size) { SurfaceKind.UNKNOWN }
+            val known = listOf(true, true, false, true, false)
+            assertTrue(store.saveSurfaces("route-save-inv", values, SurfaceProviders.OPEN_STREET_MAP,
+                SurfaceFingerprint.of(gpx), known = known, complete = false))
+            val reopened = RouteFileStore(dir, parseGpx = ::parseTestGpx)
+            val forward = reopened.load("route-save", "Save inverse", "GPX")!!
+            val reverse = reopened.load("route-save-inv", "Save inverse", "GPX")!!
+            assertEquals(known, reverse.surfaceKnown.toList())
+            assertEquals(Surfaces.reversedKnown(known, preserveInitial = true), forward.surfaceKnown.toList())
+            assertFalse(forward.hasCompleteSurfaces())
+            assertFalse(reverse.hasCompleteSurfaces())
+            for (interval in 0 until forward.size - 1) {
+                assertEquals(forward.surfaceKnown[interval + 1],
+                    reverse.surfaceKnown[forward.size - 1 - interval])
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun saveSurfacesRefuseMasqueInvalideEtOsmTardifSurKomoot() {
+        val (dir, store) = temporaryStore()
+        try {
+            val gpx = testGpx("save-invalide", 45.0)
+            val route = store.importGpx(gpx, "Invalide", "GPX", "route-invalid").route
+            val fingerprint = SurfaceFingerprint.of(gpx)
+            assertFalse(store.saveSurfaces("route-invalid", List(route.size) { SurfaceKind.ASPHALT },
+                SurfaceProviders.OPEN_STREET_MAP, fingerprint, known = listOf(true), complete = false))
+            val points = parseTestGpx(gpx)
+            val komoot = List(route.size) { SurfaceKind.GRAVEL }
+            store.importGpx(gpx, "Invalide", "Komoot", "route-invalid",
+                perPointSurfaces = komoot, surfaceProvider = SurfaceProviders.KOMOOT,
+                displayedCoordinates = SurfaceCoordinates(points.lat, points.lon))
+            assertFalse(store.saveSurfaces("route-invalid", List(route.size) { SurfaceKind.ASPHALT },
+                SurfaceProviders.OPEN_STREET_MAP, fingerprint,
+                known = List(route.size) { true }, complete = true))
+            assertEquals(komoot, RouteFileStore(dir, parseGpx = ::parseTestGpx)
+                .load("route-invalid", "Invalide", "Komoot")!!.surfaces)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     private fun parseTestGpx(text: String): RouteGpx {
         val points = Regex("<trkpt lat=\"([^\"]+)\" lon=\"([^\"]+)\">")
             .findAll(text).map { it.groupValues[1].toDouble() to it.groupValues[2].toDouble() }.toList()
@@ -282,8 +573,19 @@ class RouteFileStoreTest {
             points.map { it.second }.toDoubleArray(), null)
     }
 
-    private fun testGpx(name: String, firstLat: Double): String {
-        val points = (0 until 3).joinToString("\n") { i ->
+    /** Environ 2,5 km entre chaque point : plusieurs sections réelles avec de vrais fichiers GPX. */
+    private fun longTestGpx(name: String, count: Int): String {
+        val points = (0 until count).joinToString("\n") { index ->
+            val eastM = index * 2_500.0
+            val lat = 45.0
+            val lon = 6.0 + Math.toDegrees(eastM / (6_371_000.0 * kotlin.math.cos(Math.toRadians(lat))))
+            "<trkpt lat=\"$lat\" lon=\"$lon\"></trkpt>"
+        }
+        return "<gpx><trk><name>$name</name><trkseg>\n$points\n</trkseg></trk></gpx>"
+    }
+
+    private fun testGpx(name: String, firstLat: Double, count: Int = 3): String {
+        val points = (0 until count).joinToString("\n") { i ->
             "<trkpt lat=\"${firstLat + i * 0.001}\" lon=\"${6.0 + i * 0.001}\"></trkpt>"
         }
         return "<gpx><trk><name>$name</name><trkseg>\n$points\n</trkseg></trk></gpx>"

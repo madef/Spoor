@@ -93,6 +93,10 @@ class Route(
     val surfaceProvider: String? = null,
     /** Empreinte du texte GPX de cette génération, pour refuser les écritures d'une requête obsolète. */
     val gpxFingerprint: SurfaceFingerprint? = null,
+    /** true = réponse chargée (y compris UNKNOWN OSM), false = section pas encore chargée. */
+    val surfaceKnown: BooleanArray = BooleanArray(surfaces.size) { true },
+    /** true seulement quand toutes les sections ont été chargées ; persisté en JSON v4. */
+    val surfaceComplete: Boolean = surfaceKnown.isNotEmpty() && surfaceKnown.all { it },
 ) {
     val size get() = lat.size
     val coordinates = SurfaceCoordinates(lat, lon)
@@ -105,6 +109,8 @@ class Route(
     val turns: List<Turn>
 
     init {
+        require(surfaceKnown.size == surfaces.size) { "Il faut un masque de revêtement par point" }
+        if (surfaces.isNotEmpty()) require(surfaces.size == size) { "Revêtements mal alignés sur le tracé" }
         for (i in 1 until size) cum[i] = cum[i - 1] + Geo.distance(lat[i - 1], lon[i - 1], lat[i], lon[i])
         lengthM = if (size > 0) cum[size - 1] else 0.0
         // D+ avec une hystérésis de 3 m pour ignorer le bruit des altitudes.
@@ -241,14 +247,20 @@ class Route(
         return Route(newId, "$name (sens inverse)", source,
             r.map { lat[it] }.toDoubleArray(), r.map { lon[it] }.toDoubleArray(),
             ele?.let { e -> r.map { e[it] }.toDoubleArray() }, Surfaces.reversed(surfaces), surfaceProvider,
-            gpxFingerprint)
+            gpxFingerprint, Surfaces.reversedKnown(surfaceKnown.toList()).toBooleanArray(), surfaceComplete)
     }
 
-    /** Couleurs ARGB par point pour la future coloration du tracé ; tableau vide sans revêtement. */
-    fun surfaceColors(): IntArray = Surfaces.colors(surfaces)
+    /** Couleurs ARGB par point ; les sections absentes ont un gris distinct de UNKNOWN. */
+    fun surfaceColors(): IntArray = Surfaces.colors(surfaces, surfaceKnown.toList())
 
-    /** Parts par distance pour la future légende ; vide si les revêtements sont absents. */
-    fun surfacePercentages(): List<Pair<SurfaceKind, Double>> = Surfaces.percentagesByDistance(cum, surfaces)
+    /** Parts par distance parmi les valeurs réellement chargées ; vide sans revêtement connu. */
+    fun surfacePercentages(): List<Pair<SurfaceKind, Double>> =
+        Surfaces.percentagesByDistance(cum, surfaces, surfaceKnown.toList())
+
+    fun hasKnownSurfaces(): Boolean = Surfaces.hasKnown(size, surfaces, surfaceKnown.toList())
+
+    fun hasCompleteSurfaces(): Boolean =
+        Surfaces.isComplete(size, surfaces, surfaceKnown.toList(), surfaceComplete)
 
     companion object {
         private const val THRESHOLD = 35.0
@@ -370,9 +382,11 @@ class Routes(context: Context) {
         gpx: String, fallbackName: String, source: String, id: String = "r" + System.currentTimeMillis(),
         surfaceSegments: List<SurfaceSegment> = emptyList(), perPointSurfaces: List<SurfaceKind> = emptyList(),
         surfaceProvider: String? = null, displayedCoordinates: SurfaceCoordinates? = null,
+        perPointSurfaceKnown: BooleanArray? = null, surfacesComplete: Boolean? = null,
     ): Entry {
         val result = files.importGpx(gpx, fallbackName, source, id, surfaceSegments,
-            perPointSurfaces, surfaceProvider, displayedCoordinates)
+            perPointSurfaces, surfaceProvider, displayedCoordinates,
+            perPointSurfaceKnown?.toList(), surfacesComplete)
         val route = result.route
         // Le plein écran doit relire le nouveau GPX au lieu de resservir l'ancien Route en mémoire.
         if (result.replaced) TrackCache.forget("route:$id")
@@ -385,16 +399,38 @@ class Routes(context: Context) {
      * Sauvegarde les revêtements dans files/routes/revetement-<fileId>.json, dans le sens du GPX.
      * Le JSON contient la version, l'empreinte du GPX (taille et SHA-256), le provider et des
      * segments from/to/kind qui compressent le tableau dans la convention d'intervalle entrant ;
-     * ce ne sont pas des tronçons Komoot à reconvertir. La version 3 distingue ce format des
-     * versions 1 et 2, migrées explicitement par [SurfaceStorage] à la lecture.
+     * ce ne sont pas des tronçons Komoot à reconvertir. La version 4 ajoute le masque `known`
+     * compressé en Base64 (un bit par point) et l'état `complete` ; les versions 1 à 3 restent
+     * lues comme entièrement connues et migrées explicitement par [SurfaceStorage].
      * Le fichier est partagé par l'itinéraire et son sens inverse. Retourne false si les valeurs ne
      * correspondent pas au GPX actuel, si [expectedFingerprint] identifie une autre génération, ou
      * si l'écriture échoue.
      */
+    @JvmOverloads
     fun saveSurfaces(
         id: String, surfaces: List<SurfaceKind>, surfaceProvider: String? = null,
         expectedFingerprint: SurfaceFingerprint? = null,
-    ): Boolean = files.saveSurfaces(id, surfaces, surfaceProvider, expectedFingerprint)
+        known: BooleanArray? = null, complete: Boolean? = null,
+    ): Boolean = files.saveSurfaces(id, surfaces, surfaceProvider, expectedFingerprint,
+        known?.toList(), complete)
+
+    /**
+     * Fusionne une réponse partielle avec le JSON existant SOUS LE VERROU du fichier. Les valeurs
+     * déjà connues priment dans les chevauchements ; Komoot refuse toute écriture OSM tardive.
+     * [expectedFingerprint] refuse une réponse dont le GPX a été remplacé. Retourne le Route relu,
+     * ou null si la réponse est obsolète, mal alignée ou si l'écriture échoue.
+     */
+    fun mergeSurfaces(
+        id: String,
+        section: OsmSurfaceSections.Section,
+        values: List<SurfaceKind>,
+        queryFrom: Int,
+        expectedFingerprint: SurfaceFingerprint,
+        provider: String? = SurfaceProviders.OPEN_STREET_MAP,
+        fallbackName: String = id,
+        source: String = "GPX",
+    ): Route? = files.mergeSurfaces(id, section, values, queryFrom, expectedFingerprint, provider,
+        fallbackName, source)
 
     /** Provider enregistré avec les surfaces de [id] (le provider ne change pas dans le sens inverse). */
     fun loadSurfaceProvider(id: String): String? = files.loadSurfaceProvider(id)
@@ -402,8 +438,8 @@ class Routes(context: Context) {
     /**
      * Relit les revêtements sauvegardés pour [id]. Un appel direct avec "-inv" applique
      * [Surfaces.reversed] une fois, sans créer de second fichier. [load] demande toujours le fichier
-     * dans le sens GPX puis inverse le Route complet une seule fois. La version 3 est lue directement ;
-     * les versions 1 et 2 sont migrées
+     * dans le sens GPX puis inverse le Route complet une seule fois. La version 4 est lue avec son
+     * masque et son état complet/partiel ; les versions 1 à 3 sont migrées
      * par [SurfaceStorage], avec UNKNOWN pour les transitions historiques non localisables. Les
      * segments partiels sont complétés par UNKNOWN ; les segments inversés ou hors du tracé sont
      * ignorés. Retourne une liste vide si le fichier est absent/illisible, de version inconnue, si

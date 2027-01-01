@@ -851,6 +851,174 @@ class OsmSurfacesTest {
         }
     }
 
+    @Test
+    fun grandTraceEstChargeSectionParSectionAvecValeursAuxIndicesGlobaux() {
+        val (lat, lon) = eastLine(12_000.0, step = 1_000.0)
+        val cum = DoubleArray(lat.size) { index -> index * 1_000.0 }
+        val sections = OsmSurfaceSections.all(lat, lon, cum)
+        assertTrue(sections.size >= 3)
+        val calls = ArrayList<String>()
+        val pauses = ArrayList<Long>()
+        val service = OsmSurfaces(OverpassTransport { _, query ->
+            val points = aroundPoints(query)
+            calls += "${points.first().lon}:${points.last().lon}"
+            // Un way unique couvre toute la réponse : le matcher doit retrouver la catégorie locale.
+            wayJson(1, "residential", "asphalt", null,
+                listOf(points.first(), points.last()))
+        }, endpoints = listOf("https://example.test"), sleeper = { pauses += it })
+        val results = ArrayList<OsmSurfaces.SectionResult>()
+        service.fetchSections(lat, lon, sections) { results += it }
+
+        assertEquals(sections.map { it.number }, results.map { it.section.number })
+        assertEquals(sections.size, results.size)
+        for (result in results) {
+            val section = result.section
+            assertEquals(section.queryTo - section.queryFrom + 1, result.values.size)
+            assertEquals(section.queryFrom, result.queryFrom)
+            assertTrue(result.values.all { it == SurfaceKind.ASPHALT })
+        }
+        // Les requêtes around:40 sont inchangées et les pauses restent globales, entre sections aussi.
+        assertTrue(calls.isNotEmpty())
+        assertEquals(calls.size - 1, pauses.size)
+        assertTrue(pauses.all { it == OsmSurfaces.REQUEST_PAUSE_MS })
+        val assembled = OsmSurfaceSectionAccumulator(lat.size)
+        results.forEach { assembled.merge(it) }
+        assertTrue(assembled.snapshot().known.all { it })
+        assertTrue(assembled.snapshot().surfaces.all { it == SurfaceKind.ASPHALT })
+    }
+
+    @Test
+    fun saturationApresUneSectionArreteLaBoucleSansEffacerLeSuccesPrecedent() {
+        val (lat, lon) = eastLine(12_000.0, step = 1_000.0)
+        val cum = DoubleArray(lat.size) { index -> index * 1_000.0 }
+        val sections = OsmSurfaceSections.all(lat, lon, cum)
+        assertTrue(sections.size >= 3)
+        var calls = 0
+        val service = OsmSurfaces(OverpassTransport { _, query ->
+            calls++
+            val points = aroundPoints(query)
+            if (calls == 1) {
+                wayJson(1, "residential", "asphalt", null, listOf(points.first(), points.last()))
+            } else {
+                throw OsmSurfacesException("HTTP 429", statusCode = 429,
+                    kind = OsmSurfacesException.Kind.RATE_LIMIT)
+            }
+        }, endpoints = listOf("https://first.test", "https://second.test"), sleeper = { })
+        val results = ArrayList<OsmSurfaces.SectionResult>()
+        try {
+            service.fetchSections(lat, lon, sections) { results += it }
+            fail("La saturation doit arrêter le chargement")
+        } catch (expected: OsmSurfacesException) {
+            assertEquals(OsmSurfacesException.Kind.RATE_LIMIT, expected.kind)
+        }
+        // La première section tient en une requête ; l'échec suivant ne déclenche ni fallback ni section 3.
+        assertEquals(2, calls)
+        assertEquals(listOf(sections.first().number), results.map { it.section.number })
+        val retained = OsmSurfaceSectionAccumulator(lat.size)
+        results.forEach { retained.merge(it) }
+        assertTrue(retained.snapshot().known.any { it })
+        assertFalse(retained.snapshot().complete)
+        val missing = OsmSurfaceSections.plan(lat, lon, cum, retained.snapshot().known, complete = false)
+        assertEquals(sections.drop(1), missing) // La reprise ne redemande pas la section sauvegardée.
+    }
+
+    @Test
+    fun limiteDeQuaranteRequetesSAppliqueParSectionPasAuTrajetEntier() {
+        // 4 499 segments d'environ 51 m, avec des zigzags de 10 m conservés par Douglas–Peucker :
+        // plus de 4 000 échantillons, mais moins de 250 km de distance géographique réelle.
+        val points = List(4_500) { index ->
+            OsmPoint(lat0 + metersToLat(if (index % 2 == 0) -10.0 else 10.0),
+                lon0 + metersToLon(index * 50.0))
+        }
+        val lat = points.map { it.lat }.toDoubleArray()
+        val lon = points.map { it.lon }.toDoubleArray()
+        val cum = DoubleArray(lat.size)
+        for (i in 1 until lat.size) {
+            cum[i] = cum[i - 1] + OsmGeo.distanceM(points[i - 1], points[i])
+        }
+        assertTrue(cum.last() < OverpassQuery.MAX_ROUTE_M)
+        val sampleCount = OverpassQuery.sample(points).size
+        assertTrue("échantillons=$sampleCount", sampleCount > OverpassQuery.MAX_REQUESTS * OverpassQuery.POINTS_PER_REQUEST)
+
+        // Un appel unique sur ce tracé reste refusé avant tout réseau par son propre plafond.
+        val wholeSection = OsmSurfaceSections.Section(1, 1, 0, lat.lastIndex,
+            0.0, cum.last(), 0, lat.lastIndex)
+        var singleCalls = 0
+        val single = OsmSurfaces(OverpassTransport { _, _ ->
+            singleCalls++; """{"elements":[]}"""
+        }, sleeper = { })
+        try {
+            single.fetchSection(lat, lon, wholeSection)
+            fail("Le plafond de l'appel unique doit être appliqué avant le réseau")
+        } catch (expected: OsmSurfacesException) {
+            assertEquals(OsmSurfacesException.Kind.TOO_LONG, expected.kind)
+        }
+        assertEquals(0, singleCalls)
+
+        // Le même trajet est accepte par sections : chaque appel respecte 40 requetes, sans plafond global.
+        val sections = OsmSurfaceSections.all(lat, lon, cum)
+        assertTrue(sections.size > 1)
+        var calls = 0
+        val callbacks = ArrayList<Int>()
+        val segmented = OsmSurfaces(OverpassTransport { _, _ ->
+            calls++; """{"elements":[]}"""
+        }, endpoints = listOf("https://example.test"), sleeper = { })
+        segmented.fetchSections(lat, lon, sections) { callbacks += it.section.number }
+        assertEquals(sections.map { it.number }, callbacks)
+        assertTrue(calls > OverpassQuery.MAX_REQUESTS)
+        val queriesPerSection = sections.map { section ->
+            val (sectionLat, sectionLon) = OsmSurfaceSections.queryPoints(lat, lon, section)
+            OverpassQuery.plan(sectionLat, sectionLon).size
+        }
+        assertEquals(queriesPerSection.sum(), calls)
+        assertTrue(queriesPerSection.all { it <= OverpassQuery.MAX_REQUESTS })
+        assertEquals(40, OverpassQuery.MAX_REQUESTS)
+        assertEquals(250_000.0, OverpassQuery.MAX_ROUTE_M, 0.0)
+        assertEquals(2_000_000.0, OverpassQuery.MAX_TOTAL_ROUTE_M, 0.0)
+    }
+
+    @Test
+    fun progressionAvantChaqueSectionGardeLesNumerosGlobauxLorsDuneReprise() {
+        val (lat, lon) = eastLine(15_000.0, step = 1_000.0)
+        val cum = DoubleArray(lat.size) { index -> index * 1_000.0 }
+        val all = OsmSurfaceSections.all(lat, lon, cum)
+        val missing = listOf(all[0], all[2])
+        val service = OsmSurfaces(OverpassTransport { _, query ->
+            val points = aroundPoints(query)
+            wayJson(1, "residential", "asphalt", null, listOf(points.first(), points.last()))
+        }, endpoints = listOf("https://example.test"), sleeper = { })
+        val events = ArrayList<Pair<Int, Int>>()
+        service.fetchSections(lat, lon, missing, onProgress = { section, done ->
+            events += section.number to done
+        }) { }
+        assertEquals(listOf(all[0].number to 0, all[2].number to 1), events)
+        assertEquals("Revêtement : section ${all[2].number}/${all.size} · 33 %",
+            SurfaceProgressText.section(SurfaceProgress(1, all.size, true,
+                currentSection = events.last().first)))
+    }
+
+    @Test
+    fun annulationEntreDeuxSectionsNeFaitAucunAppelSupplementaire() {
+        val (lat, lon) = eastLine(12_000.0, step = 1_000.0)
+        val cum = DoubleArray(lat.size) { index -> index * 1_000.0 }
+        val sections = OsmSurfaceSections.all(lat, lon, cum)
+        var calls = 0
+        var callbacks = 0
+        val service = OsmSurfaces(OverpassTransport { _, query ->
+            calls++
+            val points = aroundPoints(query)
+            wayJson(1, "residential", "asphalt", null, listOf(points.first(), points.last()))
+        }, endpoints = listOf("https://example.test"), sleeper = { })
+        service.fetchSections(lat, lon, sections, shouldContinue = { callbacks == 0 }) {
+            callbacks++
+        }
+        assertEquals(1, callbacks)
+        val firstQueries = OverpassQuery.plan(
+            lat.copyOfRange(sections.first().queryFrom, sections.first().queryTo + 1),
+            lon.copyOfRange(sections.first().queryFrom, sections.first().queryTo + 1)).size
+        assertEquals(firstQueries, calls)
+    }
+
     /** Connexion HTTP factice : aucune socket n'est ouverte par les tests. */
     private class FakeHttpConnection(
         private val status: Int,

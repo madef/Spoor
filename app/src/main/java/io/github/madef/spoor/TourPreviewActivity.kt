@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -33,6 +34,7 @@ class TourPreviewActivity : Activity() {
     @Volatile private var surfaceLoading = false
     @Volatile private var surfaceAttempted = false
     @Volatile private var surfaceError: String? = null
+    @Volatile private var surfaceProgress: SurfaceProgress? = null
     @Volatile private var surfaceRequest = 0
     @Volatile private var destroyed = false
 
@@ -70,7 +72,8 @@ class TourPreviewActivity : Activity() {
                 track = initial.second
                 if (initial.second.has(TrackMode.SURFACE)) mode = TrackMode.SURFACE
             }
-            val request = if (initial != null && !initial.second.has(TrackMode.SURFACE)) {
+            val request = if (initial != null && !initial.second.hasCompleteSurfaces() &&
+                SurfaceProviders.normalize(initial.second.surfaceProvider) != SurfaceProviders.KOMOOT) {
                 prepareSurfaceRequest(initial.first.id, initial.second, automatic = true)
             } else null
             if (destroyed || isDestroyed) return@thread
@@ -197,32 +200,60 @@ class TourPreviewActivity : Activity() {
             applyMode()
         })
         box.addView(if (mode == TrackMode.SURFACE) surfaceLegend(t, dark = false) else trackLegend(coloring, dark = false))
-        val message = when {
-            surfaceLoading -> "Chargement du revêtement OpenStreetMap…"
-            surfaceError != null -> "Revêtement indisponible : $surfaceError"
-            else -> null
+        val progress = surfaceProgress
+        if (progress != null) {
+            box.add(text(if (surfaceLoading) SurfaceProgressText.section(progress)
+                else SurfaceProgressText.retained(progress), 13f))
+            box.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100; this.progress = progress.percent; isIndeterminate = false
+                contentDescription = "Revêtement chargé à ${progress.percent} %"
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(8)).apply {
+                topMargin = dp(4); bottomMargin = dp(4)
+            })
+        } else if (surfaceLoading) {
+            box.add(text("Chargement du revêtement OpenStreetMap…", 13f))
         }
-        if (message != null) box.add(text(message, 13f))
-        if (surfaceError != null && !surfaceLoading && t.lengthM <= OverpassQuery.MAX_ROUTE_M) {
-            box.add(button("Réessayer le revêtement") { fetchSurfaces(automatic = false) })
+        surfaceError?.let { box.add(text("Revêtement partiel : $it", 13f)) }
+        if (surfaceError != null && !surfaceLoading && t.lengthM <= OverpassQuery.MAX_TOTAL_ROUTE_M) {
+            box.add(button(SurfaceProgressText.retryButton(t.hasKnownSurfaces())) {
+                fetchSurfaces(automatic = false)
+            })
         }
         pointInfo?.text = ""
     }
 
-    private data class SurfaceRequest(val id: Int, val detailId: String, val track: RideTrack)
+    private data class SurfaceRequest(
+        val id: Int,
+        val detailId: String,
+        val track: RideTrack,
+        val sections: List<OsmSurfaceSections.Section>,
+        val totalSections: Int,
+        val initiallyDone: Int,
+    )
 
     @Synchronized
     private fun prepareSurfaceRequest(detailId: String, t: RideTrack, automatic: Boolean): SurfaceRequest? {
-        if (destroyed || surfaceLoading || t.has(TrackMode.SURFACE)) return null
+        if (destroyed || surfaceLoading || t.hasCompleteSurfaces() ||
+            SurfaceProviders.normalize(t.surfaceProvider) == SurfaceProviders.KOMOOT) return null
         if (automatic && surfaceAttempted) return null
         surfaceAttempted = true
-        if (t.lengthM > OverpassQuery.MAX_ROUTE_M) {
-            surfaceError = "itinéraire de ${Fmt.km(t.lengthM)} ; maximum ${Fmt.km(OverpassQuery.MAX_ROUTE_M)} pour Overpass."
+        if (t.lengthM > OverpassQuery.MAX_TOTAL_ROUTE_M) {
+            surfaceError = "itinéraire de ${Fmt.km(t.lengthM)} ; maximum ${Fmt.km(OverpassQuery.MAX_TOTAL_ROUTE_M)} par chargement."
             return null
         }
+        val known = t.surfaceKnown.toList().takeIf { it.size == t.size } ?: List(t.size) { false }
+        val all = OsmSurfaceSections.all(t.lat, t.lon, t.cum)
+        val missing = OsmSurfaceSections.plan(t.lat, t.lon, t.cum, known, t.surfaceComplete)
+        if (missing.isEmpty()) {
+            surfaceError = null
+            surfaceProgress = null
+            return null
+        }
+        val done = all.count { section -> (section.ownedFrom..section.to).all { known.getOrElse(it) { false } } }
         surfaceLoading = true
         surfaceError = null
-        return SurfaceRequest(++surfaceRequest, detailId, t)
+        surfaceProgress = SurfaceProgress(done, all.size, done > 0)
+        return SurfaceRequest(++surfaceRequest, detailId, t, missing, all.size, done)
     }
 
     /** Fetch d'aperçu uniquement : aucune écriture dans Routes avant l'import explicite. */
@@ -239,7 +270,7 @@ class TourPreviewActivity : Activity() {
     private fun runSurfaceRequest(request: SurfaceRequest) {
         val t = request.track
         // Le cache peut avoir été enrichi entre la réservation et l'exécution de la requête.
-        if (t.has(TrackMode.SURFACE)) {
+        if (t.hasCompleteSurfaces() || SurfaceProviders.normalize(t.surfaceProvider) == SurfaceProviders.KOMOOT) {
             main.post {
                 if (destroyed || isDestroyed || request.id != surfaceRequest || track !== t) return@post
                 surfaceLoading = false
@@ -248,35 +279,65 @@ class TourPreviewActivity : Activity() {
             }
             return
         }
-        val result = runCatching { OsmSurfaces().fetch(t.lat, t.lon) }
-        if (destroyed || isDestroyed) return
+        var failure: Throwable? = null
+        var cancelled = false
+        // Réinjecte les sections déjà affichées/reprises : elles priment dans les chevauchements.
+        val accumulated = OsmSurfaceSectionAccumulator(t.size, SurfaceSelection(
+            t.surfaces.ifEmpty { List(t.size) { SurfaceKind.UNKNOWN } },
+            t.surfaceProvider, t.surfaceKnown.toList().ifEmpty { List(t.size) { false } }, t.surfaceComplete))
+        try {
+            OsmSurfaces().fetchSections(t.lat, t.lon, request.sections, shouldContinue = {
+                val active = !destroyed && !isDestroyed && request.id == surfaceRequest && track === t &&
+                    SurfaceProviders.normalize(t.surfaceProvider) != SurfaceProviders.KOMOOT
+                if (!active) cancelled = true
+                active
+            }, onProgress = { section, done ->
+                main.post {
+                    if (destroyed || isDestroyed || request.id != surfaceRequest || track !== t) return@post
+                    surfaceProgress = SurfaceProgress(request.initiallyDone + done, request.totalSections,
+                        partial = true, currentSection = section.number)
+                    applyMode()
+                }
+            }) { result ->
+                // Aperçu : fusion atomique en mémoire et affichage immédiat, SANS écriture avant import.
+                val merged = accumulated.merge(result)
+                main.post {
+                    if (destroyed || isDestroyed || request.id != surfaceRequest || track !== t ||
+                        SurfaceProviders.normalize(t.surfaceProvider) == SurfaceProviders.KOMOOT) return@post
+                    t.withSurfaces(merged.surfaces, SurfaceProviders.OPEN_STREET_MAP,
+                        merged.known.toBooleanArray(), merged.complete)
+                    TrackCache.putSurfaces("$source:${request.detailId}", t, merged.surfaces,
+                        SurfaceProviders.OPEN_STREET_MAP, merged.known.toBooleanArray(), merged.complete)
+                    val done = OsmSurfaceSections.all(t.lat, t.lon, t.cum).count { section ->
+                        (section.ownedFrom..section.to).all { merged.known.getOrElse(it) { false } }
+                    }
+                    surfaceProgress = SurfaceProgress(done, request.totalSections,
+                        done < request.totalSections, currentSection = result.section.number.takeIf {
+                            done < request.totalSections
+                        })
+                    mode = TrackMode.SURFACE
+                    applyMode()
+                }
+            }
+        } catch (error: Throwable) {
+            failure = error
+        }
+        if (destroyed || isDestroyed || cancelled) return
         main.post {
             if (destroyed || isDestroyed || request.id != surfaceRequest || track !== t) return@post
-            // Ne jamais écraser des surfaces Komoot/OSM apparues pendant le fetch.
-            if (t.has(TrackMode.SURFACE)) {
-                surfaceLoading = false
-                surfaceError = null
-                applyMode()
-                return@post
-            }
             surfaceLoading = false
-            result.onSuccess { values ->
-                if (values.size != t.size) {
-                    surfaceError = "nombre de revêtements incompatible avec le tracé."
-                    mode = TrackMode.SLOPE
-                } else {
-                    t.withSurfaces(values, SurfaceProviders.OPEN_STREET_MAP)
-                    TrackCache.putSurfaces("$source:${request.detailId}", t, values, SurfaceProviders.OPEN_STREET_MAP)
-                    surfaceError = null
-                    mode = TrackMode.SURFACE
-                }
-                applyMode()
+            if (failure != null) {
+                surfaceError = OsmSurfaces.userMessage(failure)
+                mode = if (t.hasKnownSurfaces()) TrackMode.SURFACE else TrackMode.SLOPE
+            } else if (t.hasCompleteSurfaces()) {
+                surfaceError = null
+                surfaceProgress = SurfaceProgress(request.totalSections, request.totalSections, false)
+                mode = TrackMode.SURFACE
+            } else if (t.hasKnownSurfaces()) {
+                surfaceError = "chargement interrompu ; les sections déjà affichées pourront être importées."
+                mode = TrackMode.SURFACE
             }
-            result.onFailure {
-                mode = TrackMode.SLOPE
-                surfaceError = OsmSurfaces.userMessage(it)
-                applyMode()
-            }
+            applyMode()
         }
     }
 
@@ -296,7 +357,8 @@ class TourPreviewActivity : Activity() {
         val parsed = runCatching { GpxReader.parse(d.gpx) }.getOrNull()
         val samePoints = t != null && parsed != null &&
             parsed.lat.contentEquals(t.lat) && parsed.lon.contentEquals(t.lon)
-        val displayedSurfaces = t?.surfaces?.takeIf { samePoints && t.has(TrackMode.SURFACE) }.orEmpty()
+        val displayedSurfaces = t?.surfaces?.takeIf { samePoints && t.hasKnownSurfaces() }.orEmpty()
+        val displayedKnown = t?.surfaceKnown?.takeIf { samePoints && displayedSurfaces.isNotEmpty() }
         // Les segments frais de ce détail sont explicitement importés comme Komoot, jamais comme OSM.
         val provider = if (d.surfaceSegments.isNotEmpty()) SurfaceProviders.KOMOOT else t?.surfaceProvider
         val result = runCatching {
@@ -304,7 +366,9 @@ class TourPreviewActivity : Activity() {
                 surfaceSegments = d.surfaceSegments,
                 perPointSurfaces = displayedSurfaces,
                 surfaceProvider = provider,
-                displayedCoordinates = t?.let { SurfaceCoordinates(it.lat, it.lon) })
+                displayedCoordinates = t?.let { SurfaceCoordinates(it.lat, it.lon) },
+                perPointSurfaceKnown = displayedKnown,
+                surfacesComplete = t?.surfaceComplete)
         }
         // En cas d'échec, le fetch et son état restent intacts : sa réponse ou le bouton Réessayer restent utilisables.
         result.onFailure { Toast.makeText(this, "Import impossible : ${it.message}", Toast.LENGTH_LONG).show(); return }
@@ -314,9 +378,12 @@ class TourPreviewActivity : Activity() {
         if (t != null && imported != null) {
             val selection = SurfaceSources.chooseAfterImport(imported.size,
                 imported.surfaces, imported.surfaceProvider,
-                t.surfaces.takeIf { samePoints && t.has(TrackMode.SURFACE) }.orEmpty(), t.surfaceProvider,
-                samePoints, Surfaces.intervalsFromKomoot(d.surfaceSegments, imported.size).isNotEmpty())
-            t.withSurfaces(selection.surfaces, selection.provider)
+                t.surfaces.takeIf { samePoints && t.hasKnownSurfaces() }.orEmpty(), t.surfaceProvider,
+                samePoints, Surfaces.intervalsFromKomoot(d.surfaceSegments, imported.size).isNotEmpty(),
+                imported.surfaceKnown.toList(), imported.surfaceComplete,
+                t.surfaceKnown.toList(), t.surfaceComplete)
+            t.withSurfaces(selection.surfaces, selection.provider,
+                selection.known.toBooleanArray(), selection.complete)
             TrackCache.put("route:$routeId", t)
         }
         if (follow) {

@@ -22,9 +22,13 @@ enum class TrackMode(val label: String) {
     SURFACE("Revêtement");
 
     companion object {
-        /** Mode surface utilisable uniquement avec une valeur alignée sur chaque point. */
-        fun surfaceIfAvailable(pointCount: Int, surfaces: List<SurfaceKind>): TrackMode? =
-            if (pointCount > 0 && surfaces.size == pointCount) SURFACE else null
+        /** Mode surface utilisable dès qu'AU MOINS une valeur alignée est réellement chargée. */
+        @JvmOverloads
+        fun surfaceIfAvailable(
+            pointCount: Int,
+            surfaces: List<SurfaceKind>,
+            known: List<Boolean> = List(surfaces.size) { true },
+        ): TrackMode? = if (Surfaces.hasKnown(pointCount, surfaces, known)) SURFACE else null
     }
 }
 
@@ -107,12 +111,37 @@ class RideTrack(
     /** Revêtements d'un itinéraire : surfaces[i] colore l'intervalle i−1→i pour i > 0. */
     var surfaces: List<SurfaceKind> = emptyList()
     var surfaceProvider: String? = null
+    /** Masque de présence : false = pas encore chargé, à ne pas confondre avec UNKNOWN OSM connu. */
+    var surfaceKnown: BooleanArray = BooleanArray(0)
+    var surfaceComplete: Boolean = false
 
     /** Attache les revêtements sans reconstruire la trace ni changer ses autres données. */
-    fun withSurfaces(values: List<SurfaceKind>, provider: String?): RideTrack = apply {
+    @JvmOverloads
+    fun withSurfaces(
+        values: List<SurfaceKind>,
+        provider: String?,
+        known: BooleanArray? = null,
+        complete: Boolean? = null,
+    ): RideTrack = apply {
+        if (known != null && known.size != size) {
+            throw IllegalArgumentException("Il faut un masque de revêtement par point")
+        }
         surfaces = if (values.size == size) values else emptyList()
-        surfaceProvider = if (surfaces.isEmpty()) null else SurfaceProviders.normalize(provider, true)
+        val mask = known ?: BooleanArray(surfaces.size) { true }
+        surfaceKnown = if (surfaces.isEmpty()) BooleanArray(0) else mask
+        surfaceComplete = if (surfaces.isEmpty()) false else {
+            val expected = surfaceKnown.isNotEmpty() && surfaceKnown.all { it }
+            val state = complete ?: expected
+            require(state == expected) { "État de revêtement incomplet incohérent" }
+            state
+        }
+        surfaceProvider = if (surfaceKnown.any { it }) SurfaceProviders.normalize(provider, true) else null
     }
+
+    fun hasKnownSurfaces(): Boolean = Surfaces.hasKnown(size, surfaces, surfaceKnown.toList())
+
+    fun hasCompleteSurfaces(): Boolean =
+        Surfaces.isComplete(size, surfaces, surfaceKnown.toList(), surfaceComplete)
 
     /**
      * Puissance estimée (W), quand la sortie n'a pas de capteur : même bilan des forces que
@@ -148,7 +177,7 @@ class RideTrack(
         TrackMode.POWER -> power.count { it >= 0 } >= min(30, max(1, size / 10))
         TrackMode.POWER_EST -> estimatePower && !has(TrackMode.POWER) && has(TrackMode.SPEED)
         TrackMode.HEART -> hr.count { it > 0 } > size / 10
-        TrackMode.SURFACE -> TrackMode.surfaceIfAvailable(size, surfaces) != null
+        TrackMode.SURFACE -> TrackMode.surfaceIfAvailable(size, surfaces, surfaceKnown.toList()) != null
     }
 
     class Coloring(val colors: IntArray, val legend: List<Pair<Int, String>>)
@@ -197,10 +226,13 @@ class RideTrack(
 
     /** Couleurs et légende du revêtement, alignées sur les intervalles du tracé. */
     fun surfaceColoring(): Coloring {
-        val colors = Surfaces.alignedColors(size, surfaces)
+        val known = surfaceKnown.toList()
+        val colors = Surfaces.alignedColors(size, surfaces, known)
         if (colors.isEmpty()) return Coloring(IntArray(size) { DIM }, emptyList())
-        val labels = Surfaces.legendLabels(cum, surfaces)
-        return Coloring(colors, labels.map { (kind, label) -> kind.color to label })
+        val labels = Surfaces.legendLabels(cum, surfaces, known)
+            .map { (kind, label) -> kind.color to label }.toMutableList()
+        Surfaces.pendingLegendLabel(cum, known)?.let { labels += it }
+        return Coloring(colors, labels)
     }
 
     /** Résumé historique du point [i], sans revêtement : les autres écrans restent inchangés. */
@@ -216,7 +248,11 @@ class RideTrack(
         else if (has(TrackMode.POWER_EST) && powerEst[i] > 0) parts += "≈ ${powerEst[i].toInt()} W est."
         if (hr[i] > 0) parts += "${hr[i]} bpm"
         if (mode == TrackMode.SURFACE && has(TrackMode.SURFACE)) {
-            parts += "revêtement ${surfaces[i].label.lowercase(Locale.FRANCE)}"
+            parts += if (surfaceKnown.getOrElse(i) { false }) {
+                "revêtement ${surfaces[i].label.lowercase(Locale.FRANCE)}"
+            } else {
+                "revêtement : chargement…"
+            }
         }
         return parts.joinToString(" · ")
     }

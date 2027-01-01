@@ -488,12 +488,13 @@ class SurfaceTest {
     }
 
     @Test
-    fun jsonV3EstDistinguableEtFaitUnRoundTripExactDansLesDeuxSens() {
-        val fingerprint = SurfaceFingerprint.of("<gpx>format-v3</gpx>")
+    fun jsonCourantEstDistinguableEtFaitUnRoundTripExactDansLesDeuxSens() {
+        val fingerprint = SurfaceFingerprint.of("<gpx>format-courant</gpx>")
         val values = listOf(SurfaceKind.UNKNOWN, SurfaceKind.ASPHALT,
             SurfaceKind.GRAVEL, SurfaceKind.GRAVEL, SurfaceKind.DIRT)
         val json = SurfaceStorage.encode(values, fingerprint, null)
-        assertTrue(json.contains("\"version\":3"))
+        assertTrue(json.contains("\"version\":${SurfaceStorage.CURRENT_VERSION}"))
+        assertTrue(json.contains("\"complete\":true"))
         assertTrue(json.contains("\"surfaceProvider\":\"Inconnu\""))
         val forward = SurfaceStorage.decode(json, values.size, fingerprint)!!
         assertEquals(values, forward.surfaces)
@@ -668,6 +669,46 @@ class SurfaceTest {
         val existingOsm = SurfaceSources.restore(lat, lon, osm, SurfaceProviders.OPEN_STREET_MAP,
             lat.copyOf(), lon.copyOf(), komoot, SurfaceProviders.KOMOOT)
         assertEquals(SurfaceSelection(osm, SurfaceProviders.OPEN_STREET_MAP), existingOsm)
+    }
+
+    @Test
+    fun fusionCacheVideConserveLaSourceOsmDuCachePartielOuComplet() {
+        val empty = SurfaceSelection(List(4) { SurfaceKind.UNKNOWN }, null,
+            List(4) { false }, complete = false)
+        val partial = SurfaceSelection(
+            listOf(SurfaceKind.ASPHALT, SurfaceKind.UNKNOWN, SurfaceKind.UNKNOWN, SurfaceKind.UNKNOWN),
+            SurfaceProviders.OPEN_STREET_MAP, listOf(true, true, false, false), complete = false)
+        val restoredPartial = SurfaceSources.mergeKnown(4, empty, partial)!!
+        assertEquals(SurfaceProviders.OPEN_STREET_MAP, restoredPartial.provider)
+        assertEquals(partial.known, restoredPartial.known)
+        assertFalse(restoredPartial.complete)
+
+        val complete = partial.copy(known = List(4) { true }, complete = true)
+        val restoredComplete = SurfaceSources.mergeKnown(4, empty, complete)!!
+        assertEquals(SurfaceProviders.OPEN_STREET_MAP, restoredComplete.provider)
+        assertEquals(complete.surfaces, restoredComplete.surfaces)
+        assertTrue(restoredComplete.complete)
+
+        // Dans l'autre sens, un primaire partiel conserve aussi sa propre source et complète les trous.
+        val otherValues = List(4) { SurfaceKind.GRAVEL }
+        val other = SurfaceSelection(otherValues, SurfaceProviders.OPEN_STREET_MAP,
+            listOf(false, false, true, true), complete = false)
+        val merged = SurfaceSources.mergeKnown(4, partial, other)!!
+        assertEquals(SurfaceProviders.OPEN_STREET_MAP, merged.provider)
+        assertEquals(List(4) { true }, merged.known)
+        assertEquals(listOf(SurfaceKind.ASPHALT, SurfaceKind.UNKNOWN,
+            SurfaceKind.GRAVEL, SurfaceKind.GRAVEL), merged.surfaces)
+        assertTrue(merged.complete)
+    }
+
+    @Test
+    fun fusionCacheNeMélangeJamaisKomootEtOsm() {
+        val osm = SurfaceSelection(List(3) { SurfaceKind.ASPHALT }, SurfaceProviders.OPEN_STREET_MAP,
+            listOf(true, false, false), complete = false)
+        val komoot = SurfaceSelection(List(3) { SurfaceKind.GRAVEL }, SurfaceProviders.KOMOOT,
+            List(3) { true }, complete = true)
+        assertEquals(komoot, SurfaceSources.mergeKnown(3, osm, komoot))
+        assertEquals(komoot, SurfaceSources.mergeKnown(3, komoot, osm))
     }
 
     @Test

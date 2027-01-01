@@ -97,11 +97,13 @@ object OsmGeo {
  *
  * Constantes exactes : rayon [RADIUS_M] = 40 m ; pas [SAMPLE_STEP_M] = 75 m ; simplification
  * [SIMPLIFY_TOLERANCE_M] = 2 m ; epsilon [EPSILON_M] = 0,01 m ; au plus [POINTS_PER_REQUEST] = 100
- * points par requête ; au plus [MAX_REQUESTS] = 40 requêtes ; distance limitée à [MAX_ROUTE_M] =
- * 250 000 m. Un tracé droit de 250 km produit 3 335 points et 34 requêtes. Un GPX dense est simplifié
- * avant interpolation ; le plafond reste une protection contre les tracés exceptionnellement sinueux.
- * L'antiméridien ne multiplie pas les requêtes car chaque longitude est normalisée dans [-180, 180].
- * La réponse reste limitée à 8 MiB par requête.
+ * points par requête ; au plus [MAX_REQUESTS] = 40 requêtes PAR APPEL/SECTION ; distance maximale
+ * [MAX_ROUTE_M] = 250 000 m par appel historique. Les grands itinéraires sont découpés en sections
+ * d'environ 5 km par [OsmSurfaceSections] : chaque section a donc son propre plafond de 40 requêtes.
+ * [MAX_TOTAL_ROUTE_M] = 2 000 km borne seulement les entrées absurdes du chargement séquentiel ;
+ * ce n'est pas une promesse de réussite. Un GPX dense est simplifié avant interpolation. L'antiméridien
+ * ne multiplie pas les requêtes car chaque longitude est normalisée dans [-180, 180]. La réponse reste
+ * limitée à 8 MiB par requête.
  */
 object OverpassQuery {
     const val RADIUS_M = 40
@@ -111,6 +113,7 @@ object OverpassQuery {
     const val POINTS_PER_REQUEST = 100
     const val MAX_REQUESTS = 40
     const val MAX_ROUTE_M = 250_000.0
+    const val MAX_TOTAL_ROUTE_M = 2_000_000.0
     private const val TIMEOUT_S = 60
 
     /** Une requête pour un tracé court ; utiliser [buildAll] pour un tracé plus long. */
@@ -444,37 +447,125 @@ class OsmSurfaces(
     private val endpoints: List<String> = DEFAULT_ENDPOINTS,
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
 ) {
+    /** Résultat d'UNE section, avec ses valeurs replacées sur les indices globaux. */
+    data class SectionResult(
+        val section: OsmSurfaceSections.Section,
+        val values: List<SurfaceKind>,
+        val queryFrom: Int,
+    )
+
+    internal class RequestPacer(private val sleeper: (Long) -> Unit) {
+        private var calls = 0
+
+        fun beforeCall() {
+            if (calls > 0) sleeper(REQUEST_PAUSE_MS)
+            calls++
+        }
+    }
+
+    /** API historique bornée à [OverpassQuery.MAX_ROUTE_M], conservée pour compatibilité et tests. */
     fun fetch(lat: DoubleArray, lon: DoubleArray): List<SurfaceKind> {
         require(endpoints.isNotEmpty()) { "Aucun endpoint Overpass configuré" }
         val queries = OverpassQuery.plan(lat, lon)
         if (queries.isEmpty()) return emptyList()
         val ways = LinkedHashMap<Long, OsmWay>()
-        var calls = 0
-        for (query in queries) {
-            var lastError: OsmSurfacesException? = null
-            for (endpoint in endpoints.take(MAX_ENDPOINT_ATTEMPTS)) {
-                if (calls > 0) sleeper(REQUEST_PAUSE_MS)
-                calls++
-                try {
-                    val response = transport.post(endpoint, query)
-                    for (way in parseWays(response)) ways.putIfAbsent(way.id, way)
-                    lastError = null
-                    break
-                } catch (e: OsmSurfacesException) {
-                    val error = classifyExpected(e) ?: throw e
-                    lastError = error
-                    if (isSaturation(error)) throw error
-                } catch (e: IOException) {
-                    // Un transport injectable peut laisser passer l'exception Java d'origine.
-                    val error = OsmSurfacesException("Erreur réseau Overpass.", e,
-                        kind = OsmSurfacesException.Kind.NETWORK, debugDetail = e.message)
-                    lastError = error
-                    if (isSaturation(error)) throw error
-                }
-            }
-            if (lastError != null) throw lastError
-        }
+        val pacer = RequestPacer(sleeper)
+        for (query in queries) fetchWays(query, ways, pacer)
         return OsmSurfaceMatcher.match(lat, lon, ways.values.toList())
+    }
+
+    /**
+     * Fetch d'UNE section seulement. Le plafond [OverpassQuery.MAX_REQUESTS] et la distance
+     * [OverpassQuery.MAX_ROUTE_M] s'appliquent à cet appel, pas à tout le trajet. Les ways sont
+     * dédupliqués entre les requêtes de cette section ; la saturation arrête immédiatement celle-ci.
+     */
+    fun fetchSection(
+        lat: DoubleArray,
+        lon: DoubleArray,
+        section: OsmSurfaceSections.Section,
+    ): SectionResult = fetchSectionInternal(lat, lon, section, null)
+
+    internal fun fetchSectionInternal(
+        lat: DoubleArray,
+        lon: DoubleArray,
+        section: OsmSurfaceSections.Section,
+        pacer: RequestPacer?,
+    ): SectionResult {
+        require(endpoints.isNotEmpty()) { "Aucun endpoint Overpass configuré" }
+        val (sectionLat, sectionLon) = OsmSurfaceSections.queryPoints(lat, lon, section)
+        val queries = OverpassQuery.plan(sectionLat, sectionLon)
+        val ways = LinkedHashMap<Long, OsmWay>()
+        val calls = pacer ?: RequestPacer(sleeper)
+        for (query in queries) fetchWays(query, ways, calls)
+        return SectionResult(section,
+            OsmSurfaceMatcher.match(sectionLat, sectionLon, ways.values.toList()), section.queryFrom)
+    }
+
+    /**
+     * Charge les sections SÉQUENTIELLEMENT. Avant chaque section, [onProgress] reçoit son numéro
+     * global et le nombre déjà terminé ; après chaque succès, [onSection] reçoit le résultat pur.
+     * C'est l'appelant qui fusionne, persiste et met à jour l'écran. Une exception arrête la boucle :
+     * aucune section suivante n'est demandée et les succès précédents restent chez l'appelant.
+     * [shouldContinue] permet à l'UI d'annuler sans nouvelle requête.
+     */
+    fun fetchSections(
+        lat: DoubleArray,
+        lon: DoubleArray,
+        sections: List<OsmSurfaceSections.Section>,
+        shouldContinue: () -> Boolean = { true },
+        onProgress: (section: OsmSurfaceSections.Section, done: Int) -> Unit = { _, _ -> },
+        onSection: (SectionResult) -> Unit,
+    ) {
+        if (sections.isEmpty()) return
+        if (cumDistance(lat, lon) > OverpassQuery.MAX_TOTAL_ROUTE_M + OverpassQuery.EPSILON_M) {
+            throw OsmSurfacesException(
+                "Itinéraire trop long pour un chargement par sections : maximum ${OverpassQuery.MAX_TOTAL_ROUTE_M / 1000.0} km.",
+                kind = OsmSurfacesException.Kind.TOO_LONG)
+        }
+        val pacer = RequestPacer(sleeper)
+        var done = 0
+        for (section in sections) {
+            if (!shouldContinue()) return
+            onProgress(section, done)
+            val result = fetchSectionInternal(lat, lon, section, pacer)
+            // Même si l'écran se ferme pendant la requête, ce succès est livré pour être persisté ;
+            // shouldContinue sera revérifié avant la section suivante.
+            onSection(result)
+            done++
+        }
+    }
+
+    private fun fetchWays(query: String, ways: LinkedHashMap<Long, OsmWay>, pacer: RequestPacer) {
+        var lastError: OsmSurfacesException? = null
+        for (endpoint in endpoints.take(MAX_ENDPOINT_ATTEMPTS)) {
+            pacer.beforeCall()
+            try {
+                val response = transport.post(endpoint, query)
+                for (way in parseWays(response)) ways.putIfAbsent(way.id, way)
+                lastError = null
+                break
+            } catch (e: OsmSurfacesException) {
+                val error = classifyExpected(e) ?: throw e
+                lastError = error
+                if (isSaturation(error)) throw error
+            } catch (e: IOException) {
+                // Un transport injectable peut laisser passer l'exception Java d'origine.
+                val error = OsmSurfacesException("Erreur réseau Overpass.", e,
+                    kind = OsmSurfacesException.Kind.NETWORK, debugDetail = e.message)
+                lastError = error
+                if (isSaturation(error)) throw error
+            }
+        }
+        if (lastError != null) throw lastError
+    }
+
+    private fun cumDistance(lat: DoubleArray, lon: DoubleArray): Double {
+        if (lat.size != lon.size) throw OsmSurfacesException("Latitude et longitude doivent avoir la même taille.",
+            kind = OsmSurfacesException.Kind.INPUT)
+        var total = 0.0
+        for (i in 1 until lat.size) total += OsmGeo.distanceM(
+            OsmPoint(lat[i - 1], lon[i - 1]), OsmPoint(lat[i], lon[i]))
+        return total
     }
 
     companion object {

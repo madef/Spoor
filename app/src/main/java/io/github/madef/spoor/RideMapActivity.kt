@@ -38,7 +38,8 @@ object TrackCache {
         if (isRouteKey(n)) {
             val t = if (n.startsWith("route:")) {
                 Routes(context).load(n.removePrefix("route:"))?.let {
-                    RideTrack.fromPoints(it.lat, it.lon, it.ele).withSurfaces(it.surfaces, it.surfaceProvider)
+                    RideTrack.fromPoints(it.lat, it.lon, it.ele).withSurfaces(
+                        it.surfaces, it.surfaceProvider, it.surfaceKnown, it.surfaceComplete)
                 }
             } else {
                 val gpx = when {
@@ -52,8 +53,11 @@ object TrackCache {
                 if (cached != null) {
                     val restored = SurfaceSources.restore(result.lat, result.lon,
                         result.surfaces, result.surfaceProvider,
-                        cached.lat, cached.lon, cached.surfaces, cached.surfaceProvider)
-                    result.withSurfaces(restored.surfaces, restored.provider)
+                        cached.lat, cached.lon, cached.surfaces, cached.surfaceProvider,
+                        result.surfaceKnown.toList(), cached.surfaceKnown.toList(),
+                        result.surfaceComplete, cached.surfaceComplete)
+                    result.withSurfaces(restored.surfaces, restored.provider,
+                        restored.known.toBooleanArray(), restored.complete)
                 }
                 if (!result.has(TrackMode.SURFACE)) attachImportedSurfaces(context, n, result)
             }
@@ -81,10 +85,23 @@ object TrackCache {
     fun put(n: String, t: RideTrack) {
         // Ne pas perdre les revêtements déjà chargés si un autre écran relit le même itinéraire.
         val previous = track?.takeIf { name == n }
-        if (previous != null && previous !== t) {
-            val restored = SurfaceSources.restore(t.lat, t.lon, t.surfaces, t.surfaceProvider,
-                previous.lat, previous.lon, previous.surfaces, previous.surfaceProvider)
-            t.withSurfaces(restored.surfaces, restored.provider)
+        if (previous != null && previous !== t && t.lat.contentEquals(previous.lat) &&
+            t.lon.contentEquals(previous.lon)) {
+            val current = SurfaceSelection(t.surfaces.ifEmpty { List(t.size) { SurfaceKind.UNKNOWN } },
+                t.surfaceProvider, t.surfaceKnown.toList().ifEmpty { List(t.size) { false } }, t.surfaceComplete)
+            val cached = SurfaceSelection(previous.surfaces.ifEmpty { List(t.size) { SurfaceKind.UNKNOWN } },
+                previous.surfaceProvider, previous.surfaceKnown.toList().ifEmpty { List(t.size) { false } },
+                previous.surfaceComplete)
+            // Komoot prime ; à source égale, le plus de sections connues est conservé.
+            val currentKomoot = SurfaceProviders.normalize(current.provider) == SurfaceProviders.KOMOOT
+            val cachedKomoot = SurfaceProviders.normalize(cached.provider) == SurfaceProviders.KOMOOT
+            val merged = when {
+                currentKomoot && !cachedKomoot -> current
+                cachedKomoot && !currentKomoot -> cached
+                else -> SurfaceSources.mergeKnown(t.size, current, cached, preferCurrent = true)
+            }
+            if (merged != null) t.withSurfaces(merged.surfaces, merged.provider,
+                merged.known.toBooleanArray(), merged.complete)
         }
         name = n; track = t
     }
@@ -95,18 +112,41 @@ object TrackCache {
      * Komoot déjà présent. Un autre tracé ne reçoit jamais ces valeurs.
      */
     @Synchronized
-    fun putSurfaces(n: String, t: RideTrack, surfaces: List<SurfaceKind>, provider: String?) {
+    @JvmOverloads
+    fun putSurfaces(
+        n: String,
+        t: RideTrack,
+        surfaces: List<SurfaceKind>,
+        provider: String?,
+        known: BooleanArray? = null,
+        complete: Boolean? = null,
+    ) {
         if (surfaces.size != t.size) return
         val previous = track?.takeIf { name == n && it !== t }
         if (previous != null && (!previous.lat.contentEquals(t.lat) || !previous.lon.contentEquals(t.lon))) {
             name = n; track = t
             return
         }
-        val current = SurfaceSources.chooseFetched(t.lat, t.lon,
-            t.surfaces, t.surfaceProvider, surfaces, provider) ?: return
-        val selection = if (previous == null) current else SurfaceSources.chooseFetched(t.lat, t.lon,
-            previous.surfaces, previous.surfaceProvider, surfaces, provider) ?: return
-        t.withSurfaces(selection.surfaces, selection.provider)
+        // Une réponse OSM ne remplace jamais un Komoot déjà attaché, même partiel.
+        if (SurfaceProviders.normalize(t.surfaceProvider) == SurfaceProviders.KOMOOT &&
+            SurfaceProviders.normalize(provider) != SurfaceProviders.KOMOOT) return
+        if (previous != null && SurfaceProviders.normalize(previous.surfaceProvider) == SurfaceProviders.KOMOOT &&
+            SurfaceProviders.normalize(provider) != SurfaceProviders.KOMOOT) return
+        val mask = known ?: BooleanArray(surfaces.size) { true }
+        if (mask.size != surfaces.size) return
+        val incoming = SurfaceSelection(surfaces, provider, mask.toList(),
+            complete ?: (mask.isNotEmpty() && mask.all { it }))
+        val current = SurfaceSelection(t.surfaces.ifEmpty { List(t.size) { SurfaceKind.UNKNOWN } },
+            t.surfaceProvider, t.surfaceKnown.toList().ifEmpty { List(t.size) { false } }, t.surfaceComplete)
+        val merged = if (previous == null) {
+            SurfaceSources.mergeKnown(t.size, incoming, current, preferCurrent = true)
+        } else {
+            val cached = SurfaceSelection(previous.surfaces.ifEmpty { List(t.size) { SurfaceKind.UNKNOWN } },
+                previous.surfaceProvider, previous.surfaceKnown.toList().ifEmpty { List(t.size) { false } },
+                previous.surfaceComplete)
+            SurfaceSources.mergeKnown(t.size, incoming, cached, preferCurrent = true)
+        } ?: return
+        t.withSurfaces(merged.surfaces, merged.provider, merged.known.toBooleanArray(), merged.complete)
         name = n; track = t
     }
 
@@ -125,8 +165,11 @@ object TrackCache {
         val route = routes.load(id) ?: return
         // Le nombre de points ne suffit pas : un ancien GPX peut avoir la même taille.
         val restored = SurfaceSources.restore(t.lat, t.lon, t.surfaces, t.surfaceProvider,
-            route.lat, route.lon, route.surfaces, route.surfaceProvider)
-        t.withSurfaces(restored.surfaces, restored.provider)
+            route.lat, route.lon, route.surfaces, route.surfaceProvider,
+            t.surfaceKnown.toList(), route.surfaceKnown.toList(),
+            t.surfaceComplete, route.surfaceComplete)
+        t.withSurfaces(restored.surfaces, restored.provider,
+            restored.known.toBooleanArray(), restored.complete)
     }
 }
 
@@ -178,27 +221,46 @@ fun Context.trackLegend(c: RideTrack.Coloring, dark: Boolean): LinearLayout = Li
 
 /** Légende commune aux itinéraires et au plein écran, sur plusieurs lignes. */
 fun Context.surfaceLegend(track: RideTrack, dark: Boolean): LinearLayout =
-    surfaceLegend(track.cum, track.surfaces, track.surfaceProvider, dark)
+    surfaceLegend(track.cum, track.surfaces, track.surfaceProvider, dark,
+        track.surfaceKnown.toList(), track.surfaceComplete)
 
+@JvmOverloads
 fun Context.surfaceLegend(
     cum: DoubleArray, surfaces: List<SurfaceKind>, provider: String?, dark: Boolean,
-): LinearLayout = surfaceLegend(Surfaces.legendLabels(cum, surfaces), surfaces, provider, dark)
+    known: List<Boolean> = List(surfaces.size) { true },
+    complete: Boolean = known.isNotEmpty() && known.all { it },
+): LinearLayout {
+    val labels = Surfaces.legendLabels(cum, surfaces, known).map { (kind, label) -> kind.color to label }
+        .toMutableList()
+    Surfaces.pendingLegendLabel(cum, known)?.let { labels += it }
+    return surfaceLegend(labels, surfaces, provider, dark, known, complete)
+}
 
 private fun Context.surfaceLegend(
-    labels: List<Pair<SurfaceKind, String>>, surfaces: List<SurfaceKind>, provider: String?, dark: Boolean,
+    labels: List<Pair<Int, String>>, surfaces: List<SurfaceKind>, provider: String?, dark: Boolean,
+    known: List<Boolean>, complete: Boolean,
 ): LinearLayout {
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    box.addView(legendView(labels.map { (kind, label) -> kind.color to label }, dark))
-    if (surfaces.isNotEmpty()) {
+    box.addView(legendView(labels, dark))
+    if (known.any { it }) {
         box.addView(TextView(this).apply {
             text = Surfaces.sourceLabel(provider)
             textSize = 11f
             setPadding(0, dp(4), 0, 0)
             if (dark) setTextColor(Color.rgb(0xC9, 0xC5, 0xBF)) else alpha = 0.65f
         })
-        Surfaces.unavailableMessage(surfaces, provider)?.let { message ->
+        if (complete) {
+            Surfaces.unavailableMessage(surfaces, provider)?.let { message ->
+                box.addView(TextView(this).apply {
+                    text = message
+                    textSize = 12f
+                    setPadding(0, dp(4), 0, 0)
+                    if (dark) setTextColor(Color.rgb(0xEC, 0xEB, 0xE8)) else setTextColor(SPOOR_ORANGE)
+                })
+            }
+        } else {
             box.addView(TextView(this).apply {
-                text = message
+                text = "Données partielles : le gris foncé indique les sections pas encore chargées, pas un revêtement inconnu OSM."
                 textSize = 12f
                 setPadding(0, dp(4), 0, 0)
                 if (dark) setTextColor(Color.rgb(0xEC, 0xEB, 0xE8)) else setTextColor(SPOOR_ORANGE)

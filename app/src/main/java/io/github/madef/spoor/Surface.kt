@@ -125,11 +125,55 @@ data class SurfaceFingerprint(val size: Int, val sha256: String) {
     }
 }
 
-/** Résultat pur de la lecture d'un fichier de surfaces, avant application du sens demandé. */
-data class StoredSurfaceData(val surfaces: List<SurfaceKind>, val provider: String?)
+/**
+ * Résultat pur de la lecture d'un fichier de surfaces, avant application du sens demandé.
+ * [known] distingue une valeur OSM réellement lue (y compris UNKNOWN) d'un point pas encore chargé.
+ * Les anciens JSON sans masque sont entièrement connus. [complete] est persisté explicitement en v4.
+ */
+data class StoredSurfaceData(
+    val surfaces: List<SurfaceKind>,
+    val provider: String?,
+    val known: List<Boolean> = List(surfaces.size) { true },
+    val complete: Boolean = known.isNotEmpty() && known.all { it },
+)
 
-/** Surfaces et source choisies par les règles pures d'import, de réconciliation et de cache. */
-data class SurfaceSelection(val surfaces: List<SurfaceKind>, val provider: String?)
+/** Surfaces, masque de présence et source choisis par les règles pures d'import et de cache. */
+data class SurfaceSelection(
+    val surfaces: List<SurfaceKind>,
+    val provider: String?,
+    val known: List<Boolean> = List(surfaces.size) { true },
+    val complete: Boolean = known.isNotEmpty() && known.all { it },
+)
+
+/** Progression pure partagée par le détail, l'aperçu et leurs tests JVM. */
+data class SurfaceProgress(
+    val done: Int,
+    val total: Int,
+    val partial: Boolean,
+    /** Numéro global de la section en cours ; null quand le chargement est terminé ou arrêté. */
+    val currentSection: Int? = null,
+) {
+    init {
+        require(done >= 0 && total >= 0 && done <= total) { "Progression de sections invalide" }
+    }
+
+    val percent: Int get() = if (total == 0) 100 else (done * 100 / total).coerceIn(0, 100)
+}
+
+/** Textes courts de progression, sans dépendance Android. */
+object SurfaceProgressText {
+    fun section(progress: SurfaceProgress): String {
+        if (progress.total == 0) return "Revêtement : aucune section à charger"
+        val current = progress.currentSection ?: (progress.done + 1).coerceAtMost(progress.total)
+        return "Revêtement : section $current/${progress.total} · ${progress.percent} %"
+    }
+
+    fun retained(progress: SurfaceProgress): String =
+        "Revêtement : ${progress.done}/${progress.total} sections chargées · ${progress.percent} %"
+
+    fun retryButton(hasPartialData: Boolean): String =
+        if (hasPartialData) "Continuer le revêtement" else "Réessayer le revêtement"
+}
 
 /** Coordonnées pures partagées par l'import, le cache et les tests JVM. */
 data class SurfaceCoordinates(val lat: DoubleArray, val lon: DoubleArray) {
@@ -157,6 +201,8 @@ object SurfaceSources {
         perPointSurfaces: List<SurfaceKind>,
         surfaceProvider: String?,
         displayed: SurfaceCoordinates? = null,
+        displayedKnown: List<Boolean> = List(perPointSurfaces.size) { true },
+        displayedComplete: Boolean = displayedKnown.isNotEmpty() && displayedKnown.all { it },
     ): SurfaceSelection {
         val fromSegments = Surfaces.intervalsFromKomoot(segments, imported.lat.size)
         if (fromSegments.isNotEmpty()) {
@@ -166,8 +212,10 @@ object SurfaceSources {
         // La validation porte sur le GPX importé, jamais sur l'ancien fichier : elle reste donc
         // valable au premier import comme lors du remplacement d'un tracé.
         val samePoints = displayed?.matches(imported) == true
-        if (samePoints && perPointSurfaces.isNotEmpty() && perPointSurfaces.size == imported.lat.size) {
-            return SurfaceSelection(perPointSurfaces, SurfaceProviders.normalize(surfaceProvider, true))
+        if (samePoints && perPointSurfaces.isNotEmpty() && perPointSurfaces.size == imported.lat.size &&
+            displayedKnown.size == imported.lat.size) {
+            return SurfaceSelection(perPointSurfaces, SurfaceProviders.normalize(surfaceProvider, displayedKnown.any { it }),
+                displayedKnown, displayedComplete)
         }
         return SurfaceSelection(emptyList(), null)
     }
@@ -185,12 +233,16 @@ object SurfaceSources {
         displayed: SurfaceCoordinates?,
         previousFingerprint: SurfaceFingerprint?,
         previous: StoredSurfaceData?,
+        displayedKnown: List<Boolean> = List(perPointSurfaces.size) { true },
+        displayedComplete: Boolean = displayedKnown.isNotEmpty() && displayedKnown.all { it },
     ): SurfaceImportDecision {
-        val selection = chooseImport(imported, segments, perPointSurfaces, surfaceProvider, displayed)
+        val selection = chooseImport(imported, segments, perPointSurfaces, surfaceProvider, displayed,
+            displayedKnown, displayedComplete)
         if (selection.surfaces.isNotEmpty()) return SurfaceImportDecision(selection, supplied = true)
         // Sans nouvel apport, seules les surfaces dont l'empreinte correspond au GPX actuel sont relues.
         if (previousFingerprint == importedFingerprint && previous != null) {
-            return SurfaceImportDecision(SurfaceSelection(previous.surfaces, previous.provider), supplied = false)
+            return SurfaceImportDecision(SurfaceSelection(previous.surfaces, previous.provider,
+                previous.known, previous.complete), supplied = false)
         }
         return SurfaceImportDecision(SurfaceSelection(emptyList(), null), supplied = false)
     }
@@ -208,14 +260,20 @@ object SurfaceSources {
         displayedProvider: String?,
         samePoints: Boolean,
         hasKomootSegments: Boolean,
+        importedKnown: List<Boolean> = List(importedSurfaces.size) { true },
+        importedComplete: Boolean = importedKnown.isNotEmpty() && importedKnown.all { it },
+        displayedKnown: List<Boolean> = List(displayedSurfaces.size) { true },
+        displayedComplete: Boolean = displayedKnown.isNotEmpty() && displayedKnown.all { it },
     ): SurfaceSelection {
         if (hasKomootSegments || !samePoints) {
-            return SurfaceSelection(importedSurfaces, importedProvider)
+            return SurfaceSelection(importedSurfaces, importedProvider, importedKnown, importedComplete)
         }
-        if (displayedSurfaces.isNotEmpty() && displayedSurfaces.size == pointCount) {
-            return SurfaceSelection(displayedSurfaces, SurfaceProviders.normalize(displayedProvider, true))
+        if (displayedSurfaces.isNotEmpty() && displayedSurfaces.size == pointCount &&
+            displayedKnown.size == pointCount) {
+            return SurfaceSelection(displayedSurfaces, SurfaceProviders.normalize(displayedProvider, displayedKnown.any { it }),
+                displayedKnown, displayedComplete)
         }
-        return SurfaceSelection(importedSurfaces, importedProvider)
+        return SurfaceSelection(importedSurfaces, importedProvider, importedKnown, importedComplete)
     }
 
     /**
@@ -262,47 +320,128 @@ object SurfaceSources {
     }
 
     /**
+     * Fusionne deux instantanés du MÊME tracé sans perdre de section. Les valeurs déjà connues
+     * priment ; [preferCurrent] départage deux valeurs connues différentes (Komoot reste géré par
+     * l'appelant). Utilisé par le cache entre une réponse partielle et une relecture locale.
+     */
+    fun mergeKnown(
+        pointCount: Int,
+        current: SurfaceSelection,
+        other: SurfaceSelection,
+        preferCurrent: Boolean = true,
+    ): SurfaceSelection? {
+        if (current.surfaces.size != pointCount || current.known.size != pointCount ||
+            other.surfaces.size != pointCount || other.known.size != pointCount) return null
+        val primary = if (preferCurrent) current else other
+        val secondary = if (preferCurrent) other else current
+        val values = primary.surfaces.toMutableList()
+        val known = primary.known.toMutableList()
+        for (i in 0 until pointCount) {
+            if (known[i]) continue
+            if (secondary.known[i]) {
+                values[i] = secondary.surfaces[i]
+                known[i] = true
+            }
+        }
+        val primaryKomoot = SurfaceProviders.normalize(primary.provider) == SurfaceProviders.KOMOOT
+        val secondaryKomoot = SurfaceProviders.normalize(secondary.provider) == SurfaceProviders.KOMOOT
+        if (primaryKomoot != secondaryKomoot) {
+            // Ne jamais mélanger des segments Komoot avec une réponse OSM dans le même tableau.
+            return if (primaryKomoot) primary else secondary
+        }
+        // Si le primaire est vide, normalize(null, true) vaudrait « Inconnu » et masquerait la
+        // vraie source du secondaire. Tant qu'il n'a fourni aucune valeur, c'est donc la source
+        // du côté qui alimente le masque qui doit être conservée (notamment OpenStreetMap).
+        val provider = if (primary.known.any { it }) {
+            SurfaceProviders.normalize(primary.provider, true)
+        } else {
+            SurfaceProviders.normalize(secondary.provider, known.any { it })
+        }
+        return SurfaceSelection(values, provider, known, known.isNotEmpty() && known.all { it })
+    }
+
+    /**
      * Restaure des surfaces en cache seulement sur des coordonnées identiques. Des surfaces déjà
      * présentes et alignées sur le track courant sont conservées, quelle que soit leur source ;
      * une liste invalide peut être remplacée si les coordonnées cached correspondent. Sinon une
      * liste cached alignée complète un track vide. Le résultat courant est retourné si le cache ne
      * correspond pas.
      */
+    @JvmOverloads
     fun restore(
         lat: DoubleArray, lon: DoubleArray,
         surfaces: List<SurfaceKind>, provider: String?,
         cachedLat: DoubleArray, cachedLon: DoubleArray,
         cachedSurfaces: List<SurfaceKind>, cachedProvider: String?,
+        known: List<Boolean> = List(surfaces.size) { true },
+        cachedKnown: List<Boolean> = List(cachedSurfaces.size) { true },
+        complete: Boolean = known.isNotEmpty() && known.all { it },
+        cachedComplete: Boolean = cachedKnown.isNotEmpty() && cachedKnown.all { it },
     ): SurfaceSelection {
         val sameCoordinates = lat.contentEquals(cachedLat) && lon.contentEquals(cachedLon)
-        if ((surfaces.isNotEmpty() && surfaces.size == lat.size) || !sameCoordinates) {
-            return SurfaceSelection(surfaces, provider)
+        if ((surfaces.isNotEmpty() && surfaces.size == lat.size && known.size == lat.size) || !sameCoordinates) {
+            return SurfaceSelection(surfaces, provider, known, complete)
         }
-        if (cachedSurfaces.isNotEmpty() && cachedSurfaces.size == lat.size) {
-            return SurfaceSelection(cachedSurfaces, cachedProvider)
+        if (cachedSurfaces.isNotEmpty() && cachedSurfaces.size == lat.size && cachedKnown.size == lat.size) {
+            return SurfaceSelection(cachedSurfaces, cachedProvider, cachedKnown, cachedComplete)
         }
-        return SurfaceSelection(surfaces, provider)
+        return SurfaceSelection(surfaces, provider, known, complete)
     }
 }
 
 /**
  * Codec JSON pur des revêtements, partageable par Routes et les tests JVM sans Context Android.
- * Version 3 : segments compressant des valeurs d'intervalles entrants. Versions 1/2 : ancien
- * format ; OSM v2 était déjà aligné sur les intervalles, Komoot et les fichiers sans provider
- * contenaient des valeurs par point. Les transitions historiques impossibles à localiser entre
- * deux catégories connues différentes deviennent UNKNOWN, sans inventer de position ni de 50/50.
+ * Version 4 : segments compressant des valeurs d'intervalles entrants, masque `known` en Base64
+ * (un bit par point), et état `complete`. Versions 1/2/3 : ancien format entièrement connu ; OSM v2
+ * était déjà aligné sur les intervalles, Komoot et les fichiers sans provider contenaient des valeurs
+ * par point. Les transitions historiques impossibles à localiser entre deux catégories connues
+ * différentes deviennent UNKNOWN, sans inventer de position ni de 50/50.
  */
 object SurfaceStorage {
-    const val CURRENT_VERSION = 3
+    const val CURRENT_VERSION = 4
 
-    fun encode(surfaces: List<SurfaceKind>, fingerprint: SurfaceFingerprint, provider: String?): String {
+    @JvmOverloads
+    fun encode(
+        surfaces: List<SurfaceKind>,
+        fingerprint: SurfaceFingerprint,
+        provider: String?,
+        known: List<Boolean> = List(surfaces.size) { true },
+        complete: Boolean = known.isNotEmpty() && known.all { it },
+    ): String {
+        require(known.size == surfaces.size) { "Il faut un masque de connaissance par point" }
         val segments = Surfaces.fromPerPoint(surfaces).joinToString(",") {
             "{\"from\":${it.from},\"to\":${it.to},\"kind\":\"${it.kind.name}\"}"
         }
-        val normalizedProvider = SurfaceProviders.normalize(provider, surfaces.isNotEmpty())
+        val normalizedProvider = SurfaceProviders.normalize(provider, known.any { it })
         val providerJson = normalizedProvider?.let { ",\"surfaceProvider\":\"${jsonString(it)}\"" }.orEmpty()
+        // Un octet par point, en Base64 sans retour à la ligne : simple à relire et sans dépendance.
+        val knownJson = if (known.all { it }) "" else ",\"known\":\"${encodeKnown(known)}\""
         return "{\"version\":$CURRENT_VERSION,\"gpxSize\":${fingerprint.size}," +
-            "\"gpxSha256\":\"${fingerprint.sha256}\",\"segments\":[$segments]$providerJson}"
+            "\"gpxSha256\":\"${fingerprint.sha256}\",\"segments\":[$segments]$providerJson" +
+            "$knownJson,\"complete\":$complete}"
+    }
+
+    private fun encodeKnown(known: List<Boolean>): String {
+        val bytes = ByteArray((known.size + 7) / 8)
+        known.forEachIndexed { index, value ->
+            if (value) bytes[index / 8] = (bytes[index / 8].toInt() or (1 shl (index % 8))).toByte()
+        }
+        return java.util.Base64.getEncoder().encodeToString(bytes)
+    }
+
+    private fun decodeKnown(value: Any?, pointCount: Int): List<Boolean>? {
+        val encoded = value as? String ?: return null
+        val bytes = try {
+            java.util.Base64.getDecoder().decode(encoded)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (bytes.size != (pointCount + 7) / 8) return null
+        if (pointCount % 8 != 0 && bytes.isNotEmpty()) {
+            val unused = bytes.last().toInt() and (0xFF shl (pointCount % 8))
+            if (unused != 0) return null
+        }
+        return List(pointCount) { index -> bytes[index / 8].toInt() and (1 shl (index % 8)) != 0 }
     }
 
     /** Retourne null si le JSON, sa version, ses segments ou son empreinte sont invalides. */
@@ -343,9 +482,29 @@ object SurfaceStorage {
         // décrivaient des valeurs par point et leur sens inverse utilisait asReversed().
         val forward = if (version >= 3 || provider == SurfaceProviders.OPEN_STREET_MAP) stored
             else Surfaces.intervalsFromLegacyPerPoint(stored)
+        val storedKnown = if (version >= 4 && root.containsKey("known")) {
+            decodeKnown(root["known"], pointCount) ?: return null
+        } else {
+            // v1/v2/v3 décrivaient une recherche terminée : UNKNOWN y est une vraie réponse OSM.
+            List(pointCount) { true }
+        }
+        val storedComplete = if (version >= 4 && root["complete"] is Boolean) {
+            root["complete"] as Boolean
+        } else {
+            true
+        }
+        // Le drapeau du fichier décrit le sens GPX. Il doit être cohérent avec le masque stocké,
+        // avant toute inversion.
+        if (storedComplete != (storedKnown.isNotEmpty() && storedKnown.all { it })) return null
+        val known = if (reversed) Surfaces.reversedKnown(storedKnown) else storedKnown
         val surfaces = if (reversed) Surfaces.reversed(forward) else forward
-        return StoredSurfaceData(surfaces,
-            SurfaceProviders.normalize(provider, stored.isNotEmpty()))
+        val hasKnown = known.any { it }
+        val normalizedProvider = SurfaceProviders.normalize(provider, hasKnown)
+        // L'indice initial n'a pas d'intervalle et n'est pas réversible (comme pour Surfaces.reversed).
+        // L'état complet est donc recalculé dans l'orientation réellement retournée, sans réutiliser
+        // aveuglément le drapeau du sens GPX.
+        val complete = known.isNotEmpty() && known.all { it }
+        return StoredSurfaceData(surfaces, normalizedProvider, known, complete)
     }
 
     private fun jsonString(value: String): String = buildString {
@@ -359,6 +518,205 @@ object SurfaceStorage {
                 else -> append(char)
             }
         }
+    }
+}
+
+/**
+ * Découpage pur d'un tracé en sections d'environ [SECTION_M], sans Android ni réseau.
+ *
+ * Les bornes [from]..[to] indexent le tableau GLOBAL des valeurs `surfaces[i]`. Pour i > 0,
+ * surfaces[i] décrit l'intervalle i-1 → i : une section couvre donc les intervalles dont le point
+ * d'arrivée est dans from..to. La requête géographique part au point from-1 et se termine à to,
+ * puis est étendue de [MARGIN_M] de chaque côté pour récupérer les ways à la frontière. Les sections
+ * successives partagent au moins un point de valeurs et leurs requêtes se chevauchent géographiquement.
+ * La section 0 possède aussi surfaces[0], valeur du point initial sans intervalle.
+ */
+object OsmSurfaceSections {
+    const val SECTION_M = 5_000.0
+    const val MARGIN_M = 40.0
+    private const val EPSILON_M = 0.01
+    private const val MAX_POINTS = 2_000_000
+    private const val MAX_SECTIONS = 10_000
+
+    data class Section(
+        val number: Int,
+        val total: Int,
+        val from: Int,
+        val to: Int,
+        val startM: Double,
+        val endM: Double,
+        val queryFrom: Int,
+        val queryTo: Int,
+    ) {
+        init {
+            require(number in 1..total && total > 0) { "Numérotation de section invalide" }
+            require(from in 0..to && queryFrom in 0..from && queryTo >= to) { "Bornes de section invalides" }
+        }
+
+        val size: Int get() = to - from + 1
+
+        /**
+         * Indices dont CETTE section est responsable. Le point initial de jonction est déjà couvert
+         * par la section précédente : il reste dans from..to pour le chevauchement, mais ne doit pas
+         * faire redemander deux sections lors d'une reprise partielle.
+         */
+        val ownedFrom: Int get() = if (from == 0) from else from + 1
+
+        fun owns(index: Int): Boolean = index in ownedFrom..to
+    }
+
+    @JvmOverloads
+    fun plan(
+        lat: DoubleArray,
+        lon: DoubleArray,
+        cum: DoubleArray,
+        existing: List<Boolean>? = null,
+        complete: Boolean = existing?.isNotEmpty() == true && existing.all { it },
+    ): List<Section> {
+        validate(lat, lon, cum, existing)
+        if (lat.isEmpty() || (complete && existing?.all { it } == true)) return emptyList()
+        val all = split(lat, lon, cum)
+        if (existing == null) return all
+        // Une section déjà entièrement connue n'est jamais redemandée. Une plage partiellement connue
+        // est reprise en entier : la fusion conservera les valeurs validées aux jonctions.
+        // Le total et les numéros restent ceux du plan complet : X/Y désigne tout le trajet.
+        return all.filter { section ->
+            (section.ownedFrom..section.to).any { index -> existing.getOrElse(index) { false } != true }
+        }
+    }
+
+    /** Toutes les sections, même celles déjà connues ; utile pour assembler et tester les jonctions. */
+    fun all(lat: DoubleArray, lon: DoubleArray, cum: DoubleArray): List<Section> {
+        validate(lat, lon, cum, null)
+        return if (lat.isEmpty()) emptyList() else split(lat, lon, cum)
+    }
+
+    private fun split(lat: DoubleArray, lon: DoubleArray, cum: DoubleArray): List<Section> {
+        val n = lat.size
+        if (n == 1) return listOf(Section(1, 1, 0, 0, 0.0, 0.0, 0, 0))
+        val total = (cum.last() / SECTION_M).toInt().coerceAtLeast(0) + 1
+        require(total <= MAX_SECTIONS) { "Tracé trop découpé" }
+        val bounds = ArrayList<Section>(total)
+        var from = 0
+        var number = 1
+        while (from < n) {
+            val target = cum[from] + SECTION_M
+            var to = from
+            // La limite exacte de 5 km appartient à la section courante ; epsilon pour le haversine.
+            while (to + 1 < n && cum[to + 1] <= target + EPSILON_M) to++
+            // Un intervalle GPX plus long que 5 km ne peut pas être coupé sans inventer un indice :
+            // on l'inclut entier (OverpassQuery.sample l'interpolera) et on garantit surtout l'avance.
+            if (to == from && from < n - 1) to = from + 1
+            val queryFrom = geographicStart(lat, lon, cum, from, if (from == 0) 0 else from - 1)
+            val queryTo = geographicEnd(lat, lon, cum, to)
+            bounds += Section(number, total, from, to, cum[from], cum[to], queryFrom, queryTo)
+            number++
+            if (to >= n - 1) break
+            // Le point d'arrivée reste dans la section suivante : au moins un indice de chevauchement.
+            from = to
+        }
+        return bounds.map { it.copy(total = bounds.size) }
+    }
+
+    private fun geographicStart(
+        lat: DoubleArray, lon: DoubleArray, cum: DoubleArray, valueFrom: Int, candidate: Int,
+    ): Int {
+        var index = candidate
+        // candidate est déjà from-1 : au moins un point est toujours partagé. On recule tant que
+        // le point inclus est à moins de 40 m, afin de ne pas s'arrêter à une marge de 20 m.
+        while (index > 0 && cum[valueFrom] - cum[index] < MARGIN_M - EPSILON_M) index--
+        return index
+    }
+
+    private fun geographicEnd(lat: DoubleArray, lon: DoubleArray, cum: DoubleArray, valueTo: Int): Int {
+        var index = valueTo
+        while (index + 1 < lat.size && cum[index] - cum[valueTo] < MARGIN_M - EPSILON_M) index++
+        return index
+    }
+
+    /** Points globaux à transmettre à Overpass pour une section, sans copier les autres sections. */
+    fun queryPoints(lat: DoubleArray, lon: DoubleArray, section: Section): Pair<DoubleArray, DoubleArray> {
+        require(section.queryFrom in lat.indices && section.queryTo in lat.indices &&
+            section.queryFrom <= section.queryTo) { "Section hors du tracé" }
+        return lat.copyOfRange(section.queryFrom, section.queryTo + 1) to
+            lon.copyOfRange(section.queryFrom, section.queryTo + 1)
+    }
+
+    /**
+     * Replace les valeurs locales d'une section aux indices globaux, sans décaler les intervalles.
+     * [previouslyKnown] prime sur les nouvelles valeurs dans le chevauchement : une jonction validée
+     * ne produit donc pas de faux changement de revêtement. Retourne null si les tailles ne concordent pas.
+     */
+    fun mergeSection(
+        pointCount: Int,
+        current: List<SurfaceKind>,
+        currentKnown: List<Boolean>,
+        section: Section,
+        localValues: List<SurfaceKind>,
+        queryFrom: Int = section.queryFrom,
+    ): SurfaceSelection? {
+        if (pointCount <= 0 || section.from !in 0 until pointCount || section.to !in section.from until pointCount ||
+            queryFrom !in 0..section.from || section.queryTo >= pointCount) return null
+        val expected = section.queryTo - queryFrom + 1
+        if (localValues.size != expected) return null
+        if (current.size != pointCount || currentKnown.size != pointCount) return null
+        val values = current.toMutableList()
+        val known = currentKnown.toMutableList()
+        for (global in section.from..section.to) {
+            // On écrit toute la plage demandée (y compris la jonction si elle était absente), mais
+            // une valeur déjà validée prime toujours : pas de faux changement aux jonctions.
+            if (known[global]) continue
+            val local = global - queryFrom
+            if (local !in localValues.indices) return null
+            values[global] = localValues[local]
+            known[global] = true
+        }
+        return SurfaceSelection(values, SurfaceProviders.OPEN_STREET_MAP, known,
+            known.isNotEmpty() && known.all { it })
+    }
+
+    private fun validate(
+        lat: DoubleArray,
+        lon: DoubleArray,
+        cum: DoubleArray,
+        existing: List<Boolean>?,
+    ) {
+        require(lat.size == lon.size && lat.size == cum.size) { "Coordonnées et distances doivent être alignées" }
+        require(lat.size <= MAX_POINTS) { "Tracé contenant trop de points" }
+        require(existing == null || existing.size == lat.size) { "Masque existant mal aligné" }
+        var previous = 0.0
+        for (i in lat.indices) {
+            require(OsmGeo.valid(OsmPoint(lat[i], lon[i]))) { "Coordonnée invalide au point $i" }
+            require(cum[i].isFinite() && cum[i] >= previous) { "Distances cumulées invalides au point $i" }
+            previous = cum[i]
+        }
+    }
+}
+
+/**
+ * Accumulateur thread-safe des sections d'un aperçu. Le réseau calcule hors du fil principal ;
+ * cette fusion atomique empêche deux callbacks rapides de partir de la même copie et de perdre
+ * l'une des sections avant leur publication sur le fil UI.
+ */
+class OsmSurfaceSectionAccumulator(pointCount: Int, initial: SurfaceSelection? = null) {
+    private val lock = Any()
+    private var values = initial?.surfaces?.takeIf { it.size == pointCount }
+        ?: List(pointCount) { SurfaceKind.UNKNOWN }
+    private var known = initial?.known?.takeIf { it.size == pointCount } ?: List(pointCount) { false }
+
+    fun merge(result: OsmSurfaces.SectionResult): SurfaceSelection = synchronized(lock) {
+        val merged = OsmSurfaceSections.mergeSection(values.size, values, known,
+            result.section, result.values, result.queryFrom)
+            ?: throw OsmSurfacesException("Section incompatible avec le tracé.",
+                kind = OsmSurfacesException.Kind.LOCAL)
+        values = merged.surfaces
+        known = merged.known
+        merged.copy(complete = known.isNotEmpty() && known.all { it })
+    }
+
+    fun snapshot(): SurfaceSelection = synchronized(lock) {
+        SurfaceSelection(values, SurfaceProviders.OPEN_STREET_MAP, known,
+            known.isNotEmpty() && known.all { it })
     }
 }
 
@@ -523,44 +881,125 @@ object Surfaces {
         return listOf(surfaces.last()) + surfaces.drop(1).asReversed()
     }
 
-    /** Une couleur ARGB par point, dans le même ordre que [surfaces]. */
-    fun colors(surfaces: List<SurfaceKind>): IntArray = IntArray(surfaces.size) { surfaces[it].color }
+    /** Gris distinct du UNKNOWN OSM : la section n'a pas encore été demandée ou a échoué. */
+    const val NOT_LOADED_COLOR: Int = 0xFF303030.toInt()
+    const val NOT_LOADED_LABEL = "Pas encore chargé"
+
+    /** Une couleur ARGB par point ; sans masque, toutes les valeurs sont considérées connues. */
+    @JvmOverloads
+    fun colors(
+        surfaces: List<SurfaceKind>,
+        known: List<Boolean> = List(surfaces.size) { true },
+    ): IntArray {
+        if (known.size != surfaces.size) return IntArray(0)
+        return IntArray(surfaces.size) { if (known[it]) surfaces[it].color else NOT_LOADED_COLOR }
+    }
+
+    /**
+     * Inverse le masque avec la convention de [reversed] : known[i] décrit l'intervalle i-1→i.
+     * [preserveInitial] conserve aussi la connaissance du point initial lors d'un aller-retour de
+     * persistance ; sans intervalle, cette valeur ne peut pas être déduite de l'autre extrémité.
+     */
+    fun reversedKnown(known: List<Boolean>, preserveInitial: Boolean = false): List<Boolean> {
+        if (known.size < 2) return known.asReversed()
+        val initial = if (preserveInitial) known.first() else known.last()
+        return listOf(initial) + known.drop(1).asReversed()
+    }
+
+    /** Vrai si le masque décrit au moins une valeur connue alignée sur le tracé. */
+    fun hasKnown(pointCount: Int, surfaces: List<SurfaceKind>, known: List<Boolean>): Boolean =
+        pointCount > 0 && surfaces.size == pointCount && known.size == pointCount && known.any { it }
+
+    /** Vrai seulement si toutes les positions du tracé ont une réponse effectivement chargée. */
+    fun isComplete(pointCount: Int, surfaces: List<SurfaceKind>, known: List<Boolean>, complete: Boolean): Boolean =
+        complete && pointCount > 0 && surfaces.size == pointCount && known.size == pointCount && known.all { it }
 
     /**
      * Parts de 0 à 1 par distance selon la convention d'intervalle entrant : l'intervalle
      * i-1 → i est attribué en entier à surfaces[i] pour i > 0, jamais partagé à 50/50. surfaces[0]
      * ne décrit que le point initial et n'a donc aucune distance. Pour inverser le résultat,
      * utiliser [reversed] sur les valeurs avec les coordonnées ; les pourcentages sont alors
-     * identiques. Triées par distance décroissante, leur somme vaut 1 si la distance est valide.
+     * identiques. Triées par distance décroissante, leur somme vaut 1 si toutes les valeurs sont
+     * connues et la distance valide ; avec un masque partiel, elle vaut la part réellement chargée.
      */
-    fun percentagesByDistance(cum: DoubleArray, surfaces: List<SurfaceKind>): List<Pair<SurfaceKind, Double>> {
+    @JvmOverloads
+    fun percentagesByDistance(
+        cum: DoubleArray,
+        surfaces: List<SurfaceKind>,
+        known: List<Boolean> = List(surfaces.size) { true },
+    ): List<Pair<SurfaceKind, Double>> {
         if (surfaces.isEmpty()) return emptyList()
-        require(cum.size == surfaces.size) { "Il faut une distance cumulée et un revêtement par point" }
+        require(cum.size == surfaces.size && known.size == surfaces.size) {
+            "Il faut une distance, un revêtement et un masque par point"
+        }
         if (cum.size < 2) return emptyList()
         val distances = LinkedHashMap<SurfaceKind, Double>()
         var total = 0.0
         for (i in 1 until cum.size) {
             val d = cum[i] - cum[i - 1]
-            if (!d.isFinite() || d <= 0.0) continue
+            if (!d.isFinite() || d <= 0.0 || !known[i]) continue
             val kind = surfaces[i]
             distances[kind] = (distances[kind] ?: 0.0) + d
             total += d
         }
         if (total == 0.0) return emptyList()
-        return distances.entries.sortedByDescending { it.value }.map { it.key to it.value / total }
+        // Le dénominateur reste la distance totale du tracé : une légende partielle ne doit pas
+        // présenter la première section comme 100 % du parcours. Les parts connues peuvent donc
+        // sommer à moins de 1 ; la ligne « Pas encore chargé » complète le total.
+        val routeDistance = validDistance(cum)
+        if (routeDistance <= 0.0) return emptyList()
+        return distances.entries.sortedByDescending { it.value }.map { it.key to it.value / routeDistance }
     }
 
+    /** Distance réellement chargée, utilisée pour les distances de la légende partielle. */
+    fun knownDistance(cum: DoubleArray, known: List<Boolean>): Double {
+        if (cum.size != known.size) return 0.0
+        var total = 0.0
+        for (i in 1 until cum.size) {
+            val d = cum[i] - cum[i - 1]
+            if (known[i] && d.isFinite() && d > 0.0) total += d
+        }
+        return total
+    }
+
+    /** Distance des intervalles dont l'arrivée n'est pas encore chargée. */
+    fun pendingDistance(cum: DoubleArray, known: List<Boolean>): Double =
+        validDistance(cum) - knownDistance(cum, known)
+
     /** Une couleur par point, ou un tableau vide si les valeurs ne sont pas alignées sur le tracé. */
-    fun alignedColors(pointCount: Int, surfaces: List<SurfaceKind>): IntArray =
-        if (pointCount > 0 && surfaces.size == pointCount) colors(surfaces) else IntArray(0)
+    @JvmOverloads
+    fun alignedColors(
+        pointCount: Int,
+        surfaces: List<SurfaceKind>,
+        known: List<Boolean> = List(surfaces.size) { true },
+    ): IntArray = if (pointCount > 0 && surfaces.size == pointCount && known.size == pointCount) {
+        colors(surfaces, known)
+    } else {
+        IntArray(0)
+    }
 
     /**
      * Libellés textuels de la légende : catégorie, distance et part de la distance totale.
      * Les valeurs doivent être alignées sur les points ; une liste mal alignée ne produit rien.
      */
-    fun legendLabels(cum: DoubleArray, surfaces: List<SurfaceKind>): List<Pair<SurfaceKind, String>> {
-        if (cum.size != surfaces.size) return emptyList()
-        return legendLabels(percentagesByDistance(cum, surfaces), validDistance(cum))
+    @JvmOverloads
+    fun legendLabels(
+        cum: DoubleArray,
+        surfaces: List<SurfaceKind>,
+        known: List<Boolean> = List(surfaces.size) { true },
+    ): List<Pair<SurfaceKind, String>> {
+        if (cum.size != surfaces.size || known.size != surfaces.size) return emptyList()
+        return legendLabels(percentagesByDistance(cum, surfaces, known), validDistance(cum))
+    }
+
+    /** Une ligne grise « Pas encore chargé », distincte du vrai UNKNOWN OSM, avec sa distance. */
+    fun pendingLegendLabel(cum: DoubleArray, known: List<Boolean>): Pair<Int, String>? {
+        if (cum.size != known.size) return null
+        val distance = pendingDistance(cum, known)
+        if (distance <= 0.0) return null
+        val total = validDistance(cum)
+        val percent = if (total > 0.0) Math.round(distance * 100.0 / total).toInt() else 0
+        return NOT_LOADED_COLOR to "$NOT_LOADED_LABEL · ${formatDistance(distance)} · $percent %"
     }
 
     /** Mise en forme commune à partir des parts déjà calculées, notamment par [Route.surfacePercentages]. */
