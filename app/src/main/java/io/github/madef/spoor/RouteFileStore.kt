@@ -145,7 +145,7 @@ class RouteFileStore(
             mergedKnown = mask
         }
         val stored = if (reversed) Surfaces.reversed(mergedValues) else mergedValues
-        val storedKnown = if (reversed) Surfaces.reversedKnown(mergedKnown, preserveInitial = true) else mergedKnown
+        val storedKnown = if (reversed) Surfaces.reversedKnown(mergedKnown) else mergedKnown
         val storedComplete = storedKnown.isNotEmpty() && storedKnown.all { it }
         writeSurfaces(id, stored, fingerprint,
             SurfaceProviders.normalize(surfaceProvider, mergedKnown.any { it }), storedKnown, storedComplete)
@@ -190,7 +190,7 @@ class RouteFileStore(
             section, values, queryFrom) ?: return@withLock null
         // Le fichier partagé reste toujours dans le sens GPX, avec la même convention pour le masque.
         val storedValues = if (reversed) Surfaces.reversed(merged.surfaces) else merged.surfaces
-        val storedKnown = if (reversed) Surfaces.reversedKnown(merged.known, preserveInitial = true) else merged.known
+        val storedKnown = if (reversed) Surfaces.reversedKnown(merged.known) else merged.known
         val storedComplete = storedKnown.isNotEmpty() && storedKnown.all { it }
         if (!writeSurfaces(fileId, storedValues, fingerprint, merged.provider,
                 storedKnown, storedComplete)) return@withLock null

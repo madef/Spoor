@@ -896,14 +896,13 @@ object Surfaces {
     }
 
     /**
-     * Inverse le masque avec la convention de [reversed] : known[i] décrit l'intervalle i-1→i.
-     * [preserveInitial] conserve aussi la connaissance du point initial lors d'un aller-retour de
-     * persistance ; sans intervalle, cette valeur ne peut pas être déduite de l'autre extrémité.
+     * Inverse le masque avec EXACTEMENT la convention de [reversed] : known[i] décrit l'intervalle
+     * i-1→i pour i > 0. Comme pour les valeurs de surface, seule la liste drop(1) est réversible ;
+     * la valeur initiale sans intervalle ne doit pas être inventée lors d'un aller-retour.
      */
-    fun reversedKnown(known: List<Boolean>, preserveInitial: Boolean = false): List<Boolean> {
+    fun reversedKnown(known: List<Boolean>): List<Boolean> {
         if (known.size < 2) return known.asReversed()
-        val initial = if (preserveInitial) known.first() else known.last()
-        return listOf(initial) + known.drop(1).asReversed()
+        return listOf(known.last()) + known.drop(1).asReversed()
     }
 
     /** Vrai si le masque décrit au moins une valeur connue alignée sur le tracé. */

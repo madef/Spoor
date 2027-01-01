@@ -356,7 +356,7 @@ class RouteFileStoreTest {
     }
 
     @Test
-    fun reprisePartielleEnSensInversePreserveLePointInitialEtSauteLesSectionsPresentes() {
+    fun reprisePartielleEnSensInversePreserveLesIntervallesEtSauteLesSectionsPresentes() {
         val (dir, store) = temporaryStore()
         try {
             val gpx = longTestGpx("reprise-inverse", count = 6)
@@ -376,7 +376,7 @@ class RouteFileStoreTest {
             assertTrue(reverse.surfaceKnown.any { it })
             assertFalse(forward.hasCompleteSurfaces())
             assertFalse(reverse.hasCompleteSurfaces())
-            assertEquals(Surfaces.reversedKnown(forward.surfaceKnown.toList(), preserveInitial = true),
+            assertEquals(Surfaces.reversedKnown(forward.surfaceKnown.toList()),
                 reverse.surfaceKnown.toList())
             for (interval in 0 until forward.size - 1) {
                 assertEquals(forward.surfaceKnown[interval + 1],
@@ -386,9 +386,11 @@ class RouteFileStoreTest {
                 reverse.surfaceKnown.toList(), reverse.surfaceComplete)
             assertEquals(sections.drop(1), missing)
             assertFalse(missing.contains(first))
-            // Le point initial inverse correspond au dernier point direct : il doit être connu aussi.
-            assertTrue(reverse.surfaceKnown.first())
-            assertTrue(forward.surfaceKnown.last())
+            // Seuls les intervalles sont réversibles, comme pour Surfaces.reversed : aucune connaissance
+            // n'est inventée au point initial lors de l'aller-retour de persistance.
+            assertEquals(forward.surfaceKnown.last(), reverse.surfaceKnown.first())
+            assertEquals(reverse.surfaceComplete, reverse.surfaceKnown.all { it })
+            assertEquals(forward.surfaceComplete, forward.surfaceKnown.all { it })
         } finally {
             dir.deleteRecursively()
         }
@@ -528,7 +530,7 @@ class RouteFileStoreTest {
             val forward = reopened.load("route-save", "Save inverse", "GPX")!!
             val reverse = reopened.load("route-save-inv", "Save inverse", "GPX")!!
             assertEquals(known, reverse.surfaceKnown.toList())
-            assertEquals(Surfaces.reversedKnown(known, preserveInitial = true), forward.surfaceKnown.toList())
+            assertEquals(Surfaces.reversedKnown(known), forward.surfaceKnown.toList())
             assertFalse(forward.hasCompleteSurfaces())
             assertFalse(reverse.hasCompleteSurfaces())
             for (interval in 0 until forward.size - 1) {
