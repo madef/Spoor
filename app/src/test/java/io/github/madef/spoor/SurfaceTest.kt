@@ -712,6 +712,50 @@ class SurfaceTest {
     }
 
     @Test
+    fun inversionRecalculeCompleteSelonLeMasqueRetourne() {
+        val known = listOf(false, true, true, true)
+        val route = Route(
+            id = "r", name = "Test", source = "GPX",
+            lat = doubleArrayOf(45.0, 45.001, 45.002, 45.003),
+            lon = doubleArrayOf(6.0, 6.001, 6.002, 6.003), ele = null,
+            surfaces = List(4) { SurfaceKind.UNKNOWN },
+            surfaceProvider = SurfaceProviders.OPEN_STREET_MAP,
+            surfaceKnown = known.toBooleanArray(), surfaceComplete = false)
+        val reversed = route.reversed("r-inv")
+        assertTrue(reversed.surfaceKnown.all { it })
+        assertTrue(reversed.surfaceComplete)
+        assertEquals(reversed.surfaceKnown.all { it }, reversed.surfaceComplete)
+    }
+
+    @Test
+    fun lectureInverseRecalculeCompleteSansContradictionAvecLeMasque() {
+        val fingerprint = SurfaceFingerprint.of("<gpx>complete-inverse</gpx>")
+        val known = listOf(false, true, true, true)
+        val json = SurfaceStorage.encode(List(4) { SurfaceKind.UNKNOWN }, fingerprint,
+            SurfaceProviders.OPEN_STREET_MAP, known, complete = false)
+        val backward = SurfaceStorage.decode(json, 4, fingerprint, reversed = true)!!
+        assertTrue(backward.known.all { it })
+        assertTrue(backward.complete)
+        assertEquals(backward.known.all { it }, backward.complete)
+    }
+
+    @Test
+    fun cacheRestaureLesValeursConnuesQuandLeTrackCourantNeContientQueDesTrous() {
+        val lat = doubleArrayOf(45.0, 45.001, 45.002)
+        val lon = doubleArrayOf(6.0, 6.001, 6.002)
+        val empty = SurfaceSelection(List(3) { SurfaceKind.UNKNOWN }, null,
+            List(3) { false }, complete = false)
+        val cached = SurfaceSelection(
+            listOf(SurfaceKind.ASPHALT, SurfaceKind.UNKNOWN, SurfaceKind.UNKNOWN),
+            SurfaceProviders.OPEN_STREET_MAP, listOf(true, false, false), complete = false)
+        val restored = SurfaceSources.restore(lat, lon,
+            empty.surfaces, empty.provider, lat.copyOf(), lon.copyOf(),
+            cached.surfaces, cached.provider,
+            empty.known, cached.known, empty.complete, cached.complete)
+        assertEquals(cached, restored)
+    }
+
+    @Test
     fun fetchOsmTardifNeRemplacePasKomootPresent() {
         val lat = doubleArrayOf(45.0, 45.001, 45.002)
         val lon = doubleArrayOf(6.0, 6.001, 6.002)

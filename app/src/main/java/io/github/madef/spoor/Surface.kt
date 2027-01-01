@@ -379,7 +379,8 @@ object SurfaceSources {
         cachedComplete: Boolean = cachedKnown.isNotEmpty() && cachedKnown.all { it },
     ): SurfaceSelection {
         val sameCoordinates = lat.contentEquals(cachedLat) && lon.contentEquals(cachedLon)
-        if ((surfaces.isNotEmpty() && surfaces.size == lat.size && known.size == lat.size) || !sameCoordinates) {
+        if ((surfaces.isNotEmpty() && surfaces.size == lat.size && known.size == lat.size && known.any { it }) ||
+            !sameCoordinates) {
             return SurfaceSelection(surfaces, provider, known, complete)
         }
         if (cachedSurfaces.isNotEmpty() && cachedSurfaces.size == lat.size && cachedKnown.size == lat.size) {
@@ -500,10 +501,10 @@ object SurfaceStorage {
         val surfaces = if (reversed) Surfaces.reversed(forward) else forward
         val hasKnown = known.any { it }
         val normalizedProvider = SurfaceProviders.normalize(provider, hasKnown)
-        // L'état complet est une propriété logique du chargement, pas une propriété de l'orientation.
-        // Le point initial n'a pas d'intervalle et peut disparaître lors de l'inversion du masque ;
-        // conserver le drapeau évite de transformer un trajet partiel en trajet complètement chargé.
-        return StoredSurfaceData(surfaces, normalizedProvider, known, storedComplete)
+        // Le point initial n'a pas d'intervalle et n'est pas réversible. L'état retourné doit donc
+        // être cohérent avec le masque effectivement exposé à RideTrack, sans contredire withSurfaces.
+        val complete = known.isNotEmpty() && known.all { it }
+        return StoredSurfaceData(surfaces, normalizedProvider, known, complete)
     }
 
     private fun jsonString(value: String): String = buildString {

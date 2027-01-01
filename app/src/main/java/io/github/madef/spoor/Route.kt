@@ -244,10 +244,11 @@ class Route(
 
     fun reversed(newId: String): Route {
         val r = lat.indices.reversed()
+        val known = Surfaces.reversedKnown(surfaceKnown.toList())
         return Route(newId, "$name (sens inverse)", source,
             r.map { lat[it] }.toDoubleArray(), r.map { lon[it] }.toDoubleArray(),
             ele?.let { e -> r.map { e[it] }.toDoubleArray() }, Surfaces.reversed(surfaces), surfaceProvider,
-            gpxFingerprint, Surfaces.reversedKnown(surfaceKnown.toList()).toBooleanArray(), surfaceComplete)
+            gpxFingerprint, known.toBooleanArray(), known.isNotEmpty() && known.all { it })
     }
 
     /** Couleurs ARGB par point ; les sections absentes ont un gris distinct de UNKNOWN. */
