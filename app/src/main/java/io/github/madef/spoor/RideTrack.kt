@@ -16,8 +16,17 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-/** Couleur de la trace d'une sortie. */
-enum class TrackMode(val label: String) { SLOPE("Pente"), SPEED("Vitesse"), POWER("Puissance"), POWER_EST("Puissance estimée"), HEART("Cardio") }
+/** Couleur de la trace ; SURFACE n'est proposé que par les itinéraires qui ont ses valeurs. */
+enum class TrackMode(val label: String) {
+    SLOPE("Pente"), SPEED("Vitesse"), POWER("Puissance"), POWER_EST("Puissance estimée"), HEART("Cardio"),
+    SURFACE("Revêtement");
+
+    companion object {
+        /** Mode surface utilisable uniquement avec une valeur alignée sur chaque point. */
+        fun surfaceIfAvailable(pointCount: Int, surfaces: List<SurfaceKind>): TrackMode? =
+            if (pointCount > 0 && surfaces.size == pointCount) SURFACE else null
+    }
+}
 
 /**
  * Trace complète d'une sortie enregistrée (GPX Spoor) : positions, altitude, temps et
@@ -95,6 +104,16 @@ class RideTrack(
     /** Faux pour une sortie qui n'est pas à vélo : le bilan des forces d'un vélo n'y a pas de sens. */
     var estimatePower = true
 
+    /** Revêtements d'un itinéraire : surfaces[i] colore l'intervalle i−1→i pour i > 0. */
+    var surfaces: List<SurfaceKind> = emptyList()
+    var surfaceProvider: String? = null
+
+    /** Attache les revêtements sans reconstruire la trace ni changer ses autres données. */
+    fun withSurfaces(values: List<SurfaceKind>, provider: String?): RideTrack = apply {
+        surfaces = if (values.size == size) values else emptyList()
+        surfaceProvider = if (surfaces.isEmpty()) null else SurfaceProviders.normalize(provider, true)
+    }
+
     /**
      * Puissance estimée (W), quand la sortie n'a pas de capteur : même bilan des forces que
      * pendant la sortie (pente, roulement, air à 15 °C sans vent, accélération).
@@ -129,6 +148,7 @@ class RideTrack(
         TrackMode.POWER -> power.count { it >= 0 } >= min(30, max(1, size / 10))
         TrackMode.POWER_EST -> estimatePower && !has(TrackMode.POWER) && has(TrackMode.SPEED)
         TrackMode.HEART -> hr.count { it > 0 } > size / 10
+        TrackMode.SURFACE -> TrackMode.surfaceIfAvailable(size, surfaces) != null
     }
 
     class Coloring(val colors: IntArray, val legend: List<Pair<Int, String>>)
@@ -138,17 +158,24 @@ class RideTrack(
             val c = IntArray(size) { Dem.slopeColor(grade[it]).takeIf { _ -> grade[it] > 0 } ?: Dem.FLAT }
             return Coloring(c, listOf(Dem.FLAT to "< 4 %", Dem.SLOPE_4 to "4–8 %", Dem.SLOPE_8 to "8–12 %", Dem.SLOPE_12 to "> 12 %"))
         }
+        if (mode == TrackMode.SURFACE) return surfaceColoring()
         val raw = DoubleArray(size) {
             when (mode) {
                 TrackMode.SPEED -> speed[it]
                 TrackMode.POWER -> power[it].toDouble()
                 TrackMode.POWER_EST -> powerEst[it]
-                else -> hr[it].toDouble()
+                TrackMode.HEART -> hr[it].toDouble()
+                TrackMode.SLOPE, TrackMode.SURFACE -> 0.0 // déjà traités au-dessus
             }
         }
         // Quatre classes selon les quartiles de la sortie, du jaune au rouge.
         val valid = raw.filter { it > 0 }.sorted()
-        val unit = when (mode) { TrackMode.SPEED -> "km/h"; TrackMode.POWER, TrackMode.POWER_EST -> "W"; else -> "bpm" }
+        val unit = when (mode) {
+            TrackMode.SPEED -> "km/h"
+            TrackMode.POWER, TrackMode.POWER_EST -> "W"
+            TrackMode.HEART -> "bpm"
+            TrackMode.SLOPE, TrackMode.SURFACE -> ""
+        }
         if (valid.isEmpty()) return Coloring(IntArray(size) { DIM }, emptyList())
         val q = listOf(0.25, 0.5, 0.75).map { valid[(it * (valid.size - 1)).toInt()] }
         val c = IntArray(size) { i ->
@@ -168,8 +195,19 @@ class RideTrack(
         ))
     }
 
-    /** Résumé du point [i], pour l'affichage au toucher. */
-    fun describe(i: Int): String {
+    /** Couleurs et légende du revêtement, alignées sur les intervalles du tracé. */
+    fun surfaceColoring(): Coloring {
+        val colors = Surfaces.alignedColors(size, surfaces)
+        if (colors.isEmpty()) return Coloring(IntArray(size) { DIM }, emptyList())
+        val labels = Surfaces.legendLabels(cum, surfaces)
+        return Coloring(colors, labels.map { (kind, label) -> kind.color to label })
+    }
+
+    /** Résumé historique du point [i], sans revêtement : les autres écrans restent inchangés. */
+    fun describe(i: Int): String = describe(i, TrackMode.SLOPE)
+
+    /** Résumé du point [i], avec le revêtement seulement lorsque le mode SURFACE est actif. */
+    fun describe(i: Int, mode: TrackMode): String {
         val parts = mutableListOf("km ${"%.1f".format(Locale.FRANCE, cum[i] / 1000)}")
         if (!profile[i].isNaN()) parts += "${profile[i].toInt()} m"
         parts += "pente ${grade[i].toInt()} %"
@@ -177,6 +215,9 @@ class RideTrack(
         if (power[i] >= 0) parts += "${power[i]} W"
         else if (has(TrackMode.POWER_EST) && powerEst[i] > 0) parts += "≈ ${powerEst[i].toInt()} W est."
         if (hr[i] > 0) parts += "${hr[i]} bpm"
+        if (mode == TrackMode.SURFACE && has(TrackMode.SURFACE)) {
+            parts += "revêtement ${surfaces[i].label.lowercase(Locale.FRANCE)}"
+        }
         return parts.joinToString(" · ")
     }
 

@@ -23,7 +23,7 @@
 | Activités Strava et tours réalisés Komoot dans la liste des sorties, sans doublon | Fait, pas encore validé |
 | Autres sports (course à pied, marche, randonnée, natation…) repris de Strava et Komoot, filtre par sport, icône du sport sur chaque sortie | Fait, pas essayé sur un téléphone |
 | Porte d'entrée en lecture seule pour l'assistant vocal Serge (sorties, analyse, profil) | Fait, pas essayé sur un téléphone |
-| Itinéraires : liste unique (téléphone, tours prévus Komoot, itinéraires Strava, sans doublon), filtres source et favoris, recherche et distance, tri au choix (date de création, nom, distance, dénivelé, durée ; favoris en tête) ; détail enrichi (D−, altitudes, pente max, montées, boucle, revêtement Komoot) | Fait, pas encore validé |
+| Itinéraires : liste unique (téléphone, tours prévus Komoot, itinéraires Strava, sans doublon), filtres source et favoris, recherche et distance, tri au choix (date de création, nom, distance, dénivelé, durée ; favoris en tête) ; détail enrichi (D−, altitudes, pente max, montées, boucle, revêtement Komoot ou OpenStreetMap) | Fait, pas encore validé |
 | Atelier GPX (tuile de l’accueil, lien sous Mes itinéraires, partage de GPX vers Spoor, bouton dans un itinéraire ou une sortie) : charger des fichiers GPX, des itinéraires ou des sorties sans les ajouter à la collection ; fusionner (dans l’ordre des heures pour des sorties, trous reliés en ligne droite), découper (coupes sur le profil ou la carte), comparer deux tracés (même carte, chiffres, tracé commun à 50 m près, portions qui s’écartent, profils superposés) ; résultat téléchargé en GPX ou enregistré dans les itinéraires ou les sorties (tracé horodaté seulement, envoi Strava en option) | Fait, pas encore validé |
 | Sorties : recherche et filtre de distance | Fait, pas encore validé |
 | Sorties : barres par semaine, mois ou année (appui = choix de la période, ‹ › = une barre de plus ou de moins en changeant d’année au bout, appui sur l’année = choix d’une année), liste filtrée sur la période | Fait, pas encore validé |
@@ -31,6 +31,10 @@
 | Profil sportif : FTP et FC max définies (avec historique) et toujours estimées sur toutes les sorties, courbe d’évolution ; lecture en tâche de fond de la puissance et du cardio des activités Strava (50 par quart d’heure, 850 par jour, Wi-Fi seul en option) | Fait, pas encore validé |
 | Météo d’une sortie (Open-Meteo : observée, aussi pour les anciennes sorties ; prévision relevée au départ) : vent face/côté/dos sur la carte, température, ressenti, rafales, pluie, coût du vent estimé | Fait, pas encore validé |
 | Navigation étape par étape et cartes hors ligne | En cours sur une branche séparée (voir plus bas) |
+
+### Revêtement des itinéraires
+
+Dans le détail ou le plein écran d’un itinéraire, le choix **Pente / Revêtement** colore le tracé. La légende donne, pour chaque catégorie, sa couleur, sa distance et sa part du parcours ; le point touché indique aussi son revêtement. **Komoot est prioritaire** lorsque ses tronçons sont disponibles. Pour un GPX ou un itinéraire Strava sans revêtement Komoot, Spoor interroge automatiquement **Overpass** et sauvegarde le résultat sur le téléphone pour le consulter hors ligne. Seules des **bounding boxes géographiques** sont envoyées, avec le filtre `highway` : ni le nom, ni le contenu du GPX ne sont transmis. Un revêtement absent reste **Inconnu** : Spoor ne déduit pas d’asphalte du seul tag `highway`. La recherche est limitée à **250 km** et un bouton **Réessayer** apparaît en cas d’échec. Les données OpenStreetMap sont créditées à leurs contributeurs.
 
 ### Écran de sortie
 

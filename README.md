@@ -23,13 +23,17 @@
 | Strava activities and Komoot recorded tours in the rides list, without duplicates | Built, not yet validated |
 | Other sports (running, walking, hiking, swimming…) imported from Strava and Komoot, filter by sport, sport icon on each ride | Built, not tested on a phone |
 | Read-only door for the Serge voice assistant (rides, analysis, rider profile) | Built, not tested on a phone |
-| Routes: one list (phone, Komoot planned tours, Strava routes, no duplicates), source and favourites filters, search and distance range; richer route details (loss, min/max altitude, max grade, climbs, loop, Komoot surfaces) | Built, not yet validated |
+| Routes: one list (phone, Komoot planned tours, Strava routes, no duplicates), source and favourites filters, search and distance range; richer route details (loss, min/max altitude, max grade, climbs, loop, Komoot or OpenStreetMap surfaces) | Built, not yet validated |
 | Rides: search and distance range | Built, not yet validated |
 | Rides: bar chart per week, month or year (tap a bar to pick the period, ‹ › move one bar and cross into the next year, tap the year to pick one), list filtered to that period | Built, not yet validated |
 | Ride analysis behind 5 big icons: Overview (highlights, speed, stops), Power (normalized, intensity, load, kJ, best efforts vs the year, 7 zones, cadence), Heart (5 zones, drift), Elevation (detected climbs, VAM), Weather; cursor shared with the map | Built, not yet validated |
 | Rider profile: FTP and max HR, user-defined (with history) and always estimated from all rides, evolution chart; background reading of power and heart rate from Strava activities (50 per 15 min, 850 per day, optional Wi-Fi only) | Built, not yet validated |
 | Ride weather (Open-Meteo: observed, old rides included; forecast saved at the start): head/cross/tail wind on the map, temperature, wind chill, gusts, rain, estimated wind cost | Built, not yet validated |
 | Turn-by-turn navigation and offline maps | In progress on a separate branch (see below) |
+
+### Route surfaces
+
+Route details and full-screen maps offer **Grade / Surface** colouring. The legend shows each surface colour, distance and share of the route. **Komoot segments take priority**. For GPX and Strava routes without Komoot surfaces, Spoor automatically queries **Overpass** and saves the result on the phone for offline viewing. Only geographic **bounding boxes** with a `highway` filter are sent: neither the route name nor the GPX content is transmitted. Missing data stays **Unknown**; asphalt is never inferred from `highway` alone. Lookup is limited to **250 km**, with a **Retry** button after a failure. OpenStreetMap data is credited to its contributors.
 
 ### Ride screen
 

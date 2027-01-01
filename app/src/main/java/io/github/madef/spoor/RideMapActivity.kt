@@ -8,9 +8,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.concurrent.thread
 
@@ -27,20 +29,38 @@ object TrackCache {
 
     @Synchronized
     fun get(context: Context, n: String): RideTrack? {
-        if (n == name) return track
+        val cached = track?.takeIf { n == name }
+        // Seule une sortie enregistrée peut être resservie sans relire son fichier. Pour un
+        // itinéraire, le GPX local est toujours relu : il a pu être remplacé depuis le cache.
+        if (cached != null && !isRouteKey(n)) return cached
         Dem.init(context)
         // Clés « route:<id> » (itinéraire enregistré), « komoot:<id> » et « strava:<id> » (aperçu avant import).
-        if (n.startsWith("route:") || n.startsWith("komoot:") || n.startsWith("strava:")) {
-            val gpx = when {
-                n.startsWith("komoot:") -> Komoot(context).cachedGpx(n.removePrefix("komoot:"))
-                n.startsWith("strava:") -> Strava(context).cachedRouteGpx(n.removePrefix("strava:"))
-                else -> null
+        if (isRouteKey(n)) {
+            val t = if (n.startsWith("route:")) {
+                Routes(context).load(n.removePrefix("route:"))?.let {
+                    RideTrack.fromPoints(it.lat, it.lon, it.ele).withSurfaces(it.surfaces, it.surfaceProvider)
+                }
+            } else {
+                val gpx = when {
+                    n.startsWith("komoot:") -> Komoot(context).cachedGpx(n.removePrefix("komoot:"))
+                    else -> Strava(context).cachedRouteGpx(n.removePrefix("strava:"))
+                }
+                gpx?.let { g -> runCatching { GpxReader.parse(g) }.getOrNull()?.let { RideTrack.fromPoints(it.lat, it.lon, it.ele) } }
             }
-            val t = if (n.startsWith("route:")) Routes(context).load(n.removePrefix("route:"))?.let { RideTrack.fromPoints(it.lat, it.lon, it.ele) }
-            else gpx?.let { g -> runCatching { GpxReader.parse(g) }.getOrNull()?.let { RideTrack.fromPoints(it.lat, it.lon, it.ele) } }
-            name = n; track = t
-            return t
+            val result = t ?: cached
+            if (result != null) {
+                if (cached != null) {
+                    val restored = SurfaceSources.restore(result.lat, result.lon,
+                        result.surfaces, result.surfaceProvider,
+                        cached.lat, cached.lon, cached.surfaces, cached.surfaceProvider)
+                    result.withSurfaces(restored.surfaces, restored.provider)
+                }
+                if (!result.has(TrackMode.SURFACE)) attachImportedSurfaces(context, n, result)
+            }
+            name = n; track = result
+            return result
         }
+        if (cached != null) return cached
         val t = Rides.file(context, n)?.let { RideTrack.load(it) }
         if (t != null) {
             // Course, marche… : pas de puissance estimée (c'est le bilan des forces d'un vélo).
@@ -58,18 +78,76 @@ object TrackCache {
 
     /** Trace déjà lue ailleurs (aperçu Komoot), pour ouvrir le plein écran sans relire. */
     @Synchronized
-    fun put(n: String, t: RideTrack) { name = n; track = t }
+    fun put(n: String, t: RideTrack) {
+        // Ne pas perdre les revêtements déjà chargés si un autre écran relit le même itinéraire.
+        val previous = track?.takeIf { name == n }
+        if (previous != null && previous !== t) {
+            val restored = SurfaceSources.restore(t.lat, t.lon, t.surfaces, t.surfaceProvider,
+                previous.lat, previous.lon, previous.surfaces, previous.surfaceProvider)
+            t.withSurfaces(restored.surfaces, restored.provider)
+        }
+        name = n; track = t
+    }
+
+    /**
+     * Met à jour les revêtements après un fetch, sans déclencher de lecture réseau dans [get].
+     * Sur le même tracé, un nouveau Komoot prime sur l'OSM et un OSM tardif ne remplace pas un
+     * Komoot déjà présent. Un autre tracé ne reçoit jamais ces valeurs.
+     */
+    @Synchronized
+    fun putSurfaces(n: String, t: RideTrack, surfaces: List<SurfaceKind>, provider: String?) {
+        if (surfaces.size != t.size) return
+        val previous = track?.takeIf { name == n && it !== t }
+        if (previous != null && (!previous.lat.contentEquals(t.lat) || !previous.lon.contentEquals(t.lon))) {
+            name = n; track = t
+            return
+        }
+        val current = SurfaceSources.chooseFetched(t.lat, t.lon,
+            t.surfaces, t.surfaceProvider, surfaces, provider) ?: return
+        val selection = if (previous == null) current else SurfaceSources.chooseFetched(t.lat, t.lon,
+            previous.surfaces, previous.surfaceProvider, surfaces, provider) ?: return
+        t.withSurfaces(selection.surfaces, selection.provider)
+        name = n; track = t
+    }
+
+    private fun isRouteKey(n: String) = n.startsWith("route:") || n.startsWith("komoot:") || n.startsWith("strava:")
+
+    /** Retrouve les données locales d'un itinéraire déjà importé, sans requête distante. */
+    private fun attachImportedSurfaces(context: Context, key: String, t: RideTrack) {
+        val routes = Routes(context)
+        val id = when {
+            key.startsWith("route:") -> key.removePrefix("route:")
+            // Un aperçu distant est toujours dans le sens du GPX distant, jamais dans le sens inverse local.
+            key.startsWith("komoot:") -> "komoot-" + key.removePrefix("komoot:")
+            key.startsWith("strava:") -> "strava-" + key.removePrefix("strava:")
+            else -> return
+        }
+        val route = routes.load(id) ?: return
+        // Le nombre de points ne suffit pas : un ancien GPX peut avoir la même taille.
+        val restored = SurfaceSources.restore(t.lat, t.lon, t.surfaces, t.surfaceProvider,
+            route.lat, route.lon, route.surfaces, route.surfaceProvider)
+        t.withSurfaces(restored.surfaces, restored.provider)
+    }
 }
 
-/** Choix de la couleur de la trace : seulement les données présentes dans la sortie. */
-fun Context.trackModeChips(t: RideTrack, current: TrackMode, dark: Boolean, onPick: (TrackMode) -> Unit): HorizontalScrollView {
+/** Choix de la couleur : SURFACE est réservé aux itinéraires, jamais aux sorties enregistrées. */
+fun Context.trackModeChips(
+    t: RideTrack, current: TrackMode, dark: Boolean,
+    route: Boolean = false, surfaceLoading: Boolean = false,
+    onPick: (TrackMode) -> Unit,
+): HorizontalScrollView {
     val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
     val orange = Color.rgb(0xFF, 0x8A, 0x1F)
     val idle = if (dark) Color.rgb(0xC9, 0xC5, 0xBF) else TextView(this).currentTextColor
-    TrackMode.entries.filter { t.has(it) }.forEach { m ->
+    TrackMode.entries.filter { m ->
+        (m != TrackMode.SURFACE || route) && (t.has(m) || (m == TrackMode.SURFACE && surfaceLoading))
+    }.forEach { m ->
+        val pending = m == TrackMode.SURFACE && surfaceLoading && !t.has(m)
         bar.addView(TextView(this).apply {
-            text = m.label
+            text = if (pending) "Revêtement…" else m.label
             textSize = 14f
+            isEnabled = !pending
+            alpha = if (pending) 0.6f else 1f
             setPadding(dp(14), dp(6), dp(14), dp(6))
             setTextColor(if (m == current) orange else idle)
             background = GradientDrawable().apply {
@@ -77,7 +155,7 @@ fun Context.trackModeChips(t: RideTrack, current: TrackMode, dark: Boolean, onPi
                 setStroke(dp(1), if (m == current) orange else Color.argb(0x60, Color.red(idle), Color.green(idle), Color.blue(idle)))
                 if (dark) setColor(Color.argb(0xC0, 0, 0, 0))
             }
-            setOnClickListener { onPick(m) }
+            setOnClickListener { if (!pending) onPick(m) }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, dp(8), 0) })
     }
     return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(bar) }
@@ -87,11 +165,182 @@ fun Context.trackModeChips(t: RideTrack, current: TrackMode, dark: Boolean, onPi
 fun Context.trackLegend(c: RideTrack.Coloring, dark: Boolean): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.HORIZONTAL
     c.legend.forEach { (color, label) ->
-        addView(android.view.View(context).apply { setBackgroundColor(color) }, LinearLayout.LayoutParams(dp(14), dp(4)).apply { gravity = Gravity.CENTER_VERTICAL; setMargins(0, 0, dp(4), 0) })
+        addView(android.view.View(context).apply {
+            setBackgroundColor(color)
+            contentDescription = label
+        }, LinearLayout.LayoutParams(dp(14), dp(4)).apply { gravity = Gravity.CENTER_VERTICAL; setMargins(0, 0, dp(4), 0) })
         addView(TextView(context).apply {
             text = label; textSize = 12f
             if (dark) setTextColor(Color.rgb(0xC9, 0xC5, 0xBF)) else alpha = 0.7f
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, dp(12), 0) })
+    }
+}
+
+/** Légende commune aux itinéraires et au plein écran, sur plusieurs lignes. */
+fun Context.surfaceLegend(track: RideTrack, dark: Boolean): LinearLayout =
+    surfaceLegend(track.cum, track.surfaces, track.surfaceProvider, dark)
+
+fun Context.surfaceLegend(
+    cum: DoubleArray, surfaces: List<SurfaceKind>, provider: String?, dark: Boolean,
+): LinearLayout = surfaceLegend(Surfaces.legendLabels(cum, surfaces), surfaces, provider, dark)
+
+private fun Context.surfaceLegend(
+    labels: List<Pair<SurfaceKind, String>>, surfaces: List<SurfaceKind>, provider: String?, dark: Boolean,
+): LinearLayout {
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    box.addView(legendView(labels.map { (kind, label) -> kind.color to label }, dark))
+    if (surfaces.isNotEmpty()) {
+        box.addView(TextView(this).apply {
+            text = Surfaces.sourceLabel(provider)
+            textSize = 11f
+            setPadding(0, dp(4), 0, 0)
+            if (dark) setTextColor(Color.rgb(0xC9, 0xC5, 0xBF)) else alpha = 0.65f
+        })
+        Surfaces.unavailableMessage(surfaces, provider)?.let { message ->
+            box.addView(TextView(this).apply {
+                text = message
+                textSize = 12f
+                setPadding(0, dp(4), 0, 0)
+                if (dark) setTextColor(Color.rgb(0xEC, 0xEB, 0xE8)) else setTextColor(SPOOR_ORANGE)
+            })
+        }
+    }
+    return box
+}
+
+/** Une catégorie par ligne : lisible même avec les treize catégories sur un petit écran. */
+private fun Context.legendView(items: List<Pair<Int, String>>, dark: Boolean): LinearLayout =
+    LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        items.forEach { (color, label) ->
+            val line = LinearLayout(this@legendView).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            line.addView(android.view.View(this@legendView).apply {
+                setBackgroundColor(color)
+                importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { setMargins(0, 0, dp(8), dp(3)) })
+            line.addView(TextView(this@legendView).apply {
+                text = label
+                textSize = 12f
+                if (dark) setTextColor(Color.rgb(0xC9, 0xC5, 0xBF)) else alpha = 0.75f
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { bottomMargin = dp(3) })
+            addView(line)
+        }
+    }
+
+/**
+ * Hauteur du ScrollView de légende, bornée par l'espace restant sous les chips.
+ * Seule une absence réelle d'espace peut masquer la légende, jamais les chips,
+ * qui sont mesurés séparément.
+ */
+internal fun boundedSurfaceLegendHeight(
+    rootHeight: Int,
+    topPadding: Int,
+    bottomPadding: Int,
+    chipsHeight: Int,
+    legendTopMargin: Int,
+    bottomInfoHeight: Int,
+    bottomInfoMargin: Int,
+    extraReserve: Int,
+    contentHeight: Int,
+): Int {
+    val available = rootHeight - topPadding - bottomPadding - chipsHeight.coerceAtLeast(0) -
+        legendTopMargin - bottomInfoHeight - bottomInfoMargin - extraReserve
+    if (available <= 0 || contentHeight <= 0) return 0
+    return minOf(contentHeight, available)
+}
+
+/**
+ * Racine plein écran : info est mesuré AVANT top et la hauteur de CE traversal est transmise à
+ * la colonne. Ainsi aucun calcul de légende ne dépend de height/width encore nuls au premier layout.
+ */
+private class RideMapRootLayout(context: Context) : FrameLayout(context) {
+    var bottomInfo: View? = null
+    var surfaceColumn: SurfaceLegendColumn? = null
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        bottomInfo?.let { info ->
+            if (info.parent === this && info.visibility != View.GONE) {
+                measureChildWithMargins(info, widthMeasureSpec, 0, heightMeasureSpec, 0)
+            }
+        }
+        surfaceColumn?.rootHeight = MeasureSpec.getSize(heightMeasureSpec) -
+            paddingTop - paddingBottom
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+}
+
+/** ScrollView dont la borne est fixée par son parent AVANT sa propre mesure. */
+private class BoundedLegendScrollView(context: Context) : ScrollView(context) {
+    var maxHeight: Int = 0
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // AT_MOST borne le viewport AVANT la mesure ; ScrollView mesure son enfant sans borne
+        // verticale, qui conserve donc toute sa hauteur de défilement.
+        val boundedSpec = if (maxHeight > 0) {
+            MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST)
+        } else heightMeasureSpec
+        super.onMeasure(widthMeasureSpec, boundedSpec)
+    }
+}
+
+/** Colonne SURFACE dont les trois phases de mesure ont lieu dans le même traversal. */
+private class SurfaceLegendColumn(
+    context: Context,
+    private val topPadding: () -> Int,
+    private val bottomPadding: () -> Int,
+    private val bottomInfoHeight: () -> Int,
+    private val bottomInfoMargin: () -> Int,
+    private val extraReserve: Int,
+) : LinearLayout(context) {
+    var rootHeight: Int = 0
+
+    init {
+        orientation = VERTICAL
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val chips = getChildAt(0)
+        val legend = getChildAt(1) as BoundedLegendScrollView
+        val chipsParams = chips.layoutParams as LayoutParams
+        val legendParams = legend.layoutParams as LayoutParams
+
+        // 1. Les chips gardent leur hauteur intrinsèque, même s'il ne reste plus de place.
+        measureChild(chips, widthMeasureSpec,
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+
+        // 2. Mesurer le contenu à la largeur réelle, sans borne verticale, pour connaître son besoin.
+        val content = legend.getChildAt(0)
+        val contentWidth = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight -
+            legendParams.leftMargin - legendParams.rightMargin
+        content.measure(
+            MeasureSpec.makeMeasureSpec(contentWidth.coerceAtLeast(0), MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+
+        // 3. Borner le ScrollView AVANT de le mesurer. rootHeight et info.measuredHeight sont les
+        // dimensions du traversal courant, transmises par RideMapRootLayout, jamais des height lus
+        // après coup. À espace nul, seule la légende est repliée ; les chips restent mesurés.
+        legend.maxHeight = boundedSurfaceLegendHeight(
+            rootHeight, topPadding(), bottomPadding(), chips.measuredHeight,
+            legendParams.topMargin, bottomInfoHeight(), bottomInfoMargin(), extraReserve,
+            content.measuredHeight)
+        legend.visibility = if (legend.maxHeight > 0) View.VISIBLE else View.GONE
+        if (legend.visibility == View.VISIBLE) {
+            measureChild(legend, widthMeasureSpec, heightMeasureSpec)
+        }
+
+        val chipsHeight = chipsParams.topMargin + chipsParams.bottomMargin + chips.measuredHeight
+        val legendHeight = if (legend.visibility == View.VISIBLE) {
+            legendParams.topMargin + legendParams.bottomMargin + legend.measuredHeight
+        } else 0
+        val desiredWidth = paddingLeft + paddingRight + maxOf(
+            chipsParams.leftMargin + chipsParams.rightMargin + chips.measuredWidth,
+            legendParams.leftMargin + legendParams.rightMargin + legend.measuredWidth)
+        setMeasuredDimension(
+            resolveSize(desiredWidth, widthMeasureSpec),
+            resolveSize(paddingTop + paddingBottom + chipsHeight + legendHeight, heightMeasureSpec))
     }
 }
 
@@ -104,12 +353,15 @@ class RideMapActivity : Activity() {
     private lateinit var top: FrameLayout
     private var track: RideTrack? = null
     private var mode = TrackMode.SLOPE
+    private var routeKey = false
+    private lateinit var root: RideMapRootLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val name = intent.getStringExtra(EXTRA_NAME) ?: return finish()
+        routeKey = name.startsWith("route:") || name.startsWith("komoot:") || name.startsWith("strava:")
         mode = TrackMode.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_MODE) } ?: TrackMode.SLOPE
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        root = RideMapRootLayout(this).apply { setBackgroundColor(Color.BLACK) }
         map = TrackMapView(this, interactive = true)
         root.addView(map, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         top = FrameLayout(this).apply { setPadding(dp(12), dp(12), dp(12), dp(12)) }
@@ -123,6 +375,7 @@ class RideMapActivity : Activity() {
         root.addView(info, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
             setMargins(dp(12), 0, dp(12), dp(40))
         })
+        root.bottomInfo = info
         setContentView(root)
         // Les boutons du haut sous la barre d'état, la légende du bas au-dessus de la barre de gestes.
         root.setOnApplyWindowInsetsListener { _, ins ->
@@ -130,9 +383,18 @@ class RideMapActivity : Activity() {
             top.setPadding(dp(12), dp(12) + bars.top, dp(12), dp(12))
             (info.layoutParams as FrameLayout.LayoutParams).bottomMargin = dp(40) + bars.bottom
             info.requestLayout()
+            top.requestLayout()
+            root.surfaceColumn?.requestLayout()
             ins
         }
-        map.onSelect = { i -> track?.let { info.text = if (i >= 0) it.describe(i) else "Touche la trace pour voir le point" } }
+        map.onSelect = { i ->
+            track?.let {
+                info.text = if (i >= 0) it.describe(i, mode) else "Touche la trace pour voir le point"
+                // Sa hauteur peut changer : recalculer la borne de la légende dans le prochain traversal.
+                top.requestLayout()
+                root.surfaceColumn?.requestLayout()
+            }
+        }
         thread {
             val t = TrackCache.get(this, name)
             main.post {
@@ -147,16 +409,46 @@ class RideMapActivity : Activity() {
 
     private fun applyMode() {
         val t = track ?: return
+        if (mode == TrackMode.SURFACE && (!routeKey || !t.has(TrackMode.SURFACE))) mode = TrackMode.SLOPE
         val c = t.coloring(mode)
         map.coloring = c
         top.removeAllViews()
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(trackModeChips(t, mode, dark = true) { mode = it; applyMode() })
-        col.addView(trackLegend(c, dark = true).apply {
+        root.surfaceColumn = null
+        val col = if (mode == TrackMode.SURFACE) {
+            SurfaceLegendColumn(this,
+                topPadding = { top.paddingTop }, bottomPadding = { top.paddingBottom },
+                bottomInfoHeight = { info.measuredHeight },
+                bottomInfoMargin = {
+                    (info.layoutParams as? FrameLayout.LayoutParams)?.bottomMargin ?: dp(40)
+                }, extraReserve = dp(12))
+        } else LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val chips = trackModeChips(t, mode, dark = true, route = routeKey) {
+            mode = it
+            applyMode()
+            if (::info.isInitialized) {
+                info.text = "Touche la trace pour voir le point"
+                top.requestLayout()
+                root.surfaceColumn?.requestLayout()
+            }
+        }
+        col.addView(chips)
+        val legend = if (mode == TrackMode.SURFACE) {
+            BoundedLegendScrollView(this).apply {
+                isVerticalScrollBarEnabled = true
+                addView(surfaceLegend(t, dark = true).apply {
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.argb(0xC0, 0, 0, 0)) }
+                })
+            }
+        } else trackLegend(c, dark = true).apply {
             setPadding(dp(10), dp(6), dp(10), dp(6))
             background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.argb(0xC0, 0, 0, 0)) }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        }
+        val legendParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        col.addView(legend, legendParams)
         top.addView(col)
+        if (col is SurfaceLegendColumn) root.surfaceColumn = col
     }
 
     companion object {

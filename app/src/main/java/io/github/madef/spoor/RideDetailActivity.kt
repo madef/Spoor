@@ -618,6 +618,8 @@ class RideDetailActivity : Activity() {
             TrackMode.SPEED -> t.speed
             TrackMode.POWER, TrackMode.POWER_EST -> a?.powerSeries() ?: (if (mode == TrackMode.POWER) DoubleArray(t.size) { max(0, t.power[it]).toDouble() } else t.powerEst)
             TrackMode.HEART -> a?.hrSeries() ?: DoubleArray(t.size) { t.hr[it].toDouble() }
+            // Jamais proposé pour une sortie : branche requise seulement par l'exhaustivité du when.
+            TrackMode.SURFACE -> t.grade
         }
         val pos = raw.filter { it > 0 }
         val unit = when (mode) { TrackMode.SLOPE -> "%"; TrackMode.SPEED -> "km/h"; TrackMode.HEART -> "bpm"; else -> "W" }

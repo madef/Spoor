@@ -52,4 +52,5 @@ android {
 dependencies {
     // Moteur de cartes hors ligne (fichiers régionaux OpenStreetMap), LGPL.
     implementation("org.mapsforge:mapsforge-map-android:0.25.0")
+    testImplementation("junit:junit:4.13.2")
 }

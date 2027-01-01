@@ -81,8 +81,21 @@ enum class TurnKind(val label: String, val short: String) {
 class Turn(val atM: Double, val delta: Double, val kind: TurnKind, val lat: Double, val lon: Double)
 
 /** Tracé importé : points, distances cumulées, dénivelé cumulé et virages déduits de la forme. */
-class Route(val id: String, val name: String, val source: String, val lat: DoubleArray, val lon: DoubleArray, val ele: DoubleArray?) {
+class Route(
+    val id: String, val name: String, val source: String,
+    val lat: DoubleArray, val lon: DoubleArray, val ele: DoubleArray?,
+    /**
+     * Une valeur par point, alignée sur le dessin : surfaces[0] décrit le point initial et, pour
+     * i > 0, surfaces[i] colore exclusivement l'intervalle i-1 → i. Vide sans données de surface.
+     */
+    val surfaces: List<SurfaceKind> = emptyList(),
+    /** Source connue, « Inconnu » si des surfaces existent sans source, null s'il n'y en a pas. */
+    val surfaceProvider: String? = null,
+    /** Empreinte du texte GPX de cette génération, pour refuser les écritures d'une requête obsolète. */
+    val gpxFingerprint: SurfaceFingerprint? = null,
+) {
     val size get() = lat.size
+    val coordinates = SurfaceCoordinates(lat, lon)
     /** Distance cumulée (m) jusqu'au point i. */
     val cum = DoubleArray(lat.size)
     /** D+ cumulé (m) jusqu'au point i. */
@@ -226,8 +239,16 @@ class Route(val id: String, val name: String, val source: String, val lat: Doubl
     fun reversed(newId: String): Route {
         val r = lat.indices.reversed()
         return Route(newId, "$name (sens inverse)", source,
-            r.map { lat[it] }.toDoubleArray(), r.map { lon[it] }.toDoubleArray(), ele?.let { e -> r.map { e[it] }.toDoubleArray() })
+            r.map { lat[it] }.toDoubleArray(), r.map { lon[it] }.toDoubleArray(),
+            ele?.let { e -> r.map { e[it] }.toDoubleArray() }, Surfaces.reversed(surfaces), surfaceProvider,
+            gpxFingerprint)
     }
+
+    /** Couleurs ARGB par point pour la future coloration du tracé ; tableau vide sans revêtement. */
+    fun surfaceColors(): IntArray = Surfaces.colors(surfaces)
+
+    /** Parts par distance pour la future légende ; vide si les revêtements sont absents. */
+    fun surfacePercentages(): List<Pair<SurfaceKind, Double>> = Surfaces.percentagesByDistance(cum, surfaces)
 
     companion object {
         private const val THRESHOLD = 35.0
@@ -303,6 +324,10 @@ object GpxReader {
 class Routes(context: Context) {
     private val dir = File(context.filesDir, "routes").apply { mkdirs() }
     private val prefs = context.applicationContext.getSharedPreferences("routes", Context.MODE_PRIVATE)
+    private val files = RouteFileStore(dir, parseGpx = { text ->
+        val parsed = GpxReader.parse(text)
+        RouteGpx(parsed.name, parsed.lat, parsed.lon, parsed.ele)
+    })
 
     class Entry(val id: String, val name: String, val source: String, val lengthM: Double, val gainM: Double, val turns: Int, val reversed: Boolean)
 
@@ -327,16 +352,65 @@ class Routes(context: Context) {
         prefs.edit().putString("index", arr.toString()).apply()
     }
 
-    /** Importe un GPX (texte) ; [id] stable pour Strava (réimport = remplacement). */
-    fun importGpx(gpx: String, fallbackName: String, source: String, id: String = "r" + System.currentTimeMillis()): Entry {
-        val p = GpxReader.parse(gpx)
-        val route = Route(id, p.name ?: fallbackName, source, p.lat, p.lon, p.ele)
-        File(dir, "$id.gpx").writeText(gpx)
-        File(dir, "carte-$id.bin").delete() // tracé remplacé : fond de carte à retélécharger
+    /**
+     * Importe un GPX (texte) ; [id] stable pour Strava (réimport = remplacement).
+     * [surfaceSegments] contient des tronçons Komoot à bornes inclusives ; ils sont convertis par
+     * [Surfaces.intervalsFromKomoot] dans la convention d'intervalle entrant. Avec des segments,
+     * ils remplacent l'ancien revêtement et sont sauvegardés avec l'empreinte de ce GPX. Sans
+     * segments, un revêtement existant n'est conservé que si le texte du GPX est inchangé ; un GPX
+     * modifié efface l'ancien fichier et invalide le cache de ce tracé. [surfaceSegments] a la
+     * priorité sur [perPointSurfaces], qui peut contenir un ancien résultat OSM affiché. Cette
+     * liste est acceptée seulement si [displayedCoordinates] correspond au NOUVEAU GPX importé,
+     * y compris au premier import ou lors d'un remplacement ; elle fournit directement des valeurs
+     * selon la même convention (même taille que le tracé, sinon ignorée). [surfaceProvider] est
+     * conservé avec les nouvelles surfaces ; sans surfaces fournies, le provider existant est relu
+     * seulement si le GPX est identique.
+     */
+    fun importGpx(
+        gpx: String, fallbackName: String, source: String, id: String = "r" + System.currentTimeMillis(),
+        surfaceSegments: List<SurfaceSegment> = emptyList(), perPointSurfaces: List<SurfaceKind> = emptyList(),
+        surfaceProvider: String? = null, displayedCoordinates: SurfaceCoordinates? = null,
+    ): Entry {
+        val result = files.importGpx(gpx, fallbackName, source, id, surfaceSegments,
+            perPointSurfaces, surfaceProvider, displayedCoordinates)
+        val route = result.route
+        // Le plein écran doit relire le nouveau GPX au lieu de resservir l'ancien Route en mémoire.
+        if (result.replaced) TrackCache.forget("route:$id")
         val e = Entry(id, route.name, source, route.lengthM, route.gainM, route.turns.size - 1, false)
         save(list().filter { it.id != id } + e)
         return e
     }
+
+    /**
+     * Sauvegarde les revêtements dans files/routes/revetement-<fileId>.json, dans le sens du GPX.
+     * Le JSON contient la version, l'empreinte du GPX (taille et SHA-256), le provider et des
+     * segments from/to/kind qui compressent le tableau dans la convention d'intervalle entrant ;
+     * ce ne sont pas des tronçons Komoot à reconvertir. La version 3 distingue ce format des
+     * versions 1 et 2, migrées explicitement par [SurfaceStorage] à la lecture.
+     * Le fichier est partagé par l'itinéraire et son sens inverse. Retourne false si les valeurs ne
+     * correspondent pas au GPX actuel, si [expectedFingerprint] identifie une autre génération, ou
+     * si l'écriture échoue.
+     */
+    fun saveSurfaces(
+        id: String, surfaces: List<SurfaceKind>, surfaceProvider: String? = null,
+        expectedFingerprint: SurfaceFingerprint? = null,
+    ): Boolean = files.saveSurfaces(id, surfaces, surfaceProvider, expectedFingerprint)
+
+    /** Provider enregistré avec les surfaces de [id] (le provider ne change pas dans le sens inverse). */
+    fun loadSurfaceProvider(id: String): String? = files.loadSurfaceProvider(id)
+
+    /**
+     * Relit les revêtements sauvegardés pour [id]. Un appel direct avec "-inv" applique
+     * [Surfaces.reversed] une fois, sans créer de second fichier. [load] demande toujours le fichier
+     * dans le sens GPX puis inverse le Route complet une seule fois. La version 3 est lue directement ;
+     * les versions 1 et 2 sont migrées
+     * par [SurfaceStorage], avec UNKNOWN pour les transitions historiques non localisables. Les
+     * segments partiels sont complétés par UNKNOWN ; les segments inversés ou hors du tracé sont
+     * ignorés. Retourne une liste vide si le fichier est absent/illisible, de version inconnue, si
+     * son empreinte ne correspond pas au GPX actuel, si un segment JSON ou sa catégorie est
+     * illisible, ou si aucun segment n'a des indices valides.
+     */
+    fun loadSurfaces(id: String): List<SurfaceKind> = files.loadSurfaces(id)
 
     /** Ajoute la version en sens inverse d'un itinéraire (même fichier, lu à l'envers). */
     fun addReversed(id: String): Entry? {
@@ -359,21 +433,18 @@ class Routes(context: Context) {
 
     fun load(id: String): Route? {
         val entry = list().firstOrNull { it.id == id }
-        val fileId = id.removeSuffix("-inv")
-        val f = File(dir, "$fileId.gpx")
-        if (!f.exists()) return null
-        val p = runCatching { GpxReader.parse(f.readText()) }.getOrNull() ?: return null
-        val base = Route(fileId, p.name ?: entry?.name ?: "Itinéraire", entry?.source ?: "GPX", p.lat, p.lon, p.ele)
-        return if (id.endsWith("-inv")) base.reversed(id) else base
+        return files.load(id, entry?.name ?: "Itinéraire", entry?.source ?: "GPX")
     }
 
     fun delete(id: String) {
         val remaining = list().filter { it.id != id }
         save(remaining)
         val fileId = id.removeSuffix("-inv")
+        TrackCache.forget("route:$id")
         if (remaining.none { it.id.removeSuffix("-inv") == fileId }) {
-            File(dir, "$fileId.gpx").delete()
-            File(dir, "carte-$fileId.bin").delete()
+            TrackCache.forget("route:$fileId")
+            TrackCache.forget("route:$fileId-inv")
+            files.deleteFiles(fileId)
         }
         if (activeId == null) prefs.edit().remove("active").apply()
     }

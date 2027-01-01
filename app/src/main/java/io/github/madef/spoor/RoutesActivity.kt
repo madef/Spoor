@@ -298,33 +298,58 @@ class RouteActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var mapStatus: TextView
+    private lateinit var initialStatus: TextView
     private lateinit var map: TrackMapView
     private lateinit var profile: TrackProfileView
     private lateinit var legendBox: LinearLayout
+    private lateinit var statsBox: LinearLayout
+    private lateinit var turnsBox: LinearLayout
+    private lateinit var pointInfo: TextView
+    private lateinit var routeId: String
+    private lateinit var routeStore: Routes
+    private lateinit var routeEntry: Routes.Entry
+    @Volatile private var route: Route? = null
+    @Volatile private var track: RideTrack? = null
+    @Volatile private var mode = TrackMode.SLOPE
+    @Volatile private var surfaceLoading = false
+    @Volatile private var surfaceAttempted = false
+    @Volatile private var surfaceError: String? = null
+    @Volatile private var surfaceRequest = 0
+    @Volatile private var destroyed = false
+    private var rendered = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val id = intent.getStringExtra(EXTRA_ID) ?: return finish()
-        val routes = Routes(this)
+        routeId = id
+        routeStore = Routes(this)
+        val routes = routeStore
         val entry = routes.list().firstOrNull { it.id == id } ?: return finish()
+        routeEntry = entry
         title = entry.name
         val root = column()
-        // Carte hors ligne et profil d'altitude, comme dans Mes sorties ; appui = plein écran.
-        map = TrackMapView(this, interactive = false).apply {
-            setOnClickListener {
-                startActivity(Intent(this@RouteActivity, RideMapActivity::class.java)
-                    .putExtra(RideMapActivity.EXTRA_NAME, "route:$id").putExtra(RideMapActivity.EXTRA_MODE, TrackMode.SLOPE.name))
+        initialStatus = root.add(text("Lecture du tracé et du revêtement…", 14f)) as TextView
+        // Carte hors ligne et profil d'altitude, comme dans Mes sorties ; le bouton ouvre le plein écran.
+        map = TrackMapView(this, interactive = true)
+        root.addView(map, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260)))
+        legendBox = root.add(column().apply { setPadding(0, dp(6), 0, 0) }) as LinearLayout
+        root.add(button("Plein écran") { openFullScreen() })
+        profile = TrackProfileView(this)
+        pointInfo = text("", 13f).apply { alpha = 0.7f }
+        profile.onSelect = { i ->
+            map.selected = i
+            profile.selected = i
+            pointInfo.text = track?.takeIf { i >= 0 }?.describe(i, mode) ?: ""
+        }
+        map.onSelect = { i ->
+            if (i >= 0) {
+                profile.selected = i
+                pointInfo.text = track?.describe(i, mode) ?: ""
             }
         }
-        root.addView(map, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260)))
-        root.add(text("Appui sur la carte : plein écran", 12f).apply { alpha = 0.6f })
-        legendBox = root.add(column().apply { setPadding(0, dp(6), 0, 0) }) as LinearLayout
-        profile = TrackProfileView(this)
-        val pointInfo = text("", 13f).apply { alpha = 0.7f }
-        profile.onSelect = { i -> map.selected = i; pointInfo.text = profile.track?.takeIf { i >= 0 }?.describe(i) ?: "" }
         root.addView(profile, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(90)).apply { topMargin = dp(10) })
         root.add(pointInfo)
-        val statsBox = root.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
+        statsBox = root.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
         mapStatus = root.add(text("", 14f)) as TextView
 
         root.add(primaryButton("Suivre cet itinéraire") {
@@ -362,35 +387,211 @@ class RouteActivity : Activity() {
         root.add(actions)
         root.add(text("Simuler : un cycliste virtuel parcourt le tracé à 25 km/h pour voir les annonces. La sortie ainsi lancée n'est pas envoyée à Strava.", 13f).apply { alpha = 0.6f })
 
-        val turnsBox = root.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
+        turnsBox = root.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
         turnsBox.add(text("Lecture du tracé…", 14f))
         setContentView(ScrollView(this).apply { addView(root) })
 
         thread(name = "lecture-itineraire") {
-            val route = routes.load(id)
-            val track = route?.let {
+            val loadedRoute = routes.load(id)
+            val loadedTrack = loadedRoute?.let {
                 Dem.init(this)
-                RideTrack.fromPoints(it.lat, it.lon, it.ele).also { t -> TrackCache.put("route:$id", t) }
+                RideTrack.fromPoints(it.lat, it.lon, it.ele)
+                    .withSurfaces(it.surfaces, it.surfaceProvider)
+                    .also { t -> TrackCache.put("route:$id", t) }
             }
-            val coloring = track?.coloring(TrackMode.SLOPE)
+            route = loadedRoute
+            track = loadedTrack
+            if (loadedTrack?.has(TrackMode.SURFACE) == true) mode = TrackMode.SURFACE
+            // Le fetch automatique appartient à ce fil de lecture, avant le premier rendu.
+            val initialFetch = if (loadedRoute != null && loadedTrack != null &&
+                loadedRoute.surfaces.isEmpty() && loadedRoute.surfaceProvider != SurfaceProviders.KOMOOT) {
+                prepareSurfaceRequest(loadedRoute, loadedTrack, automatic = true)
+            } else null
             main.post {
-                if (isDestroyed) return@post
-                turnsBox.removeAllViews()
-                if (route == null || track == null || coloring == null) { turnsBox.add(text("Fichier introuvable ou illisible.", 14f)); return@post }
-                map.track = track; map.coloring = coloring
-                profile.track = track; profile.coloring = coloring
-                legendBox.addView(trackLegend(coloring, dark = false))
-                checkCoverage(route)
-                showStats(statsBox, entry, route)
-                val n = route.turns.count { it.kind != TurnKind.ARRIVE }
-                turnsBox.add(button("Virages détectés ($n) ›") {
-                    startActivity(Intent(this, TurnsActivity::class.java).putExtra(EXTRA_ID, id))
-                })
+                if (destroyed || isDestroyed) return@post
+                if (initialFetch != null) initialStatus.text = "Chargement du revêtement OpenStreetMap…"
+                if (loadedRoute == null || loadedTrack == null) {
+                    initialStatus.text = "Fichier introuvable ou illisible."
+                    turnsBox.removeAllViews()
+                    return@post
+                }
+                // Ne pas remplacer un track déjà enrichi par une réponse Overpass antérieure.
+                if (track === loadedTrack) renderRoute()
+            }
+            if (initialFetch != null) runSurfaceRequest(initialFetch)
+        }
+    }
+
+    /** Initialisation idempotente : le post initial et un résultat réseau rapide peuvent l'appeler. */
+    private fun renderRoute() {
+        val currentRoute = route ?: return
+        val currentTrack = track ?: return
+        if (rendered) {
+            applyMode()
+            statsBox.removeAllViews()
+            showStats(statsBox, routeEntry, currentRoute)
+            return
+        }
+        rendered = true
+        initialStatus.visibility = android.view.View.GONE
+        turnsBox.removeAllViews()
+        map.track = currentTrack
+        profile.track = currentTrack
+        applyMode()
+        checkCoverage(currentRoute)
+        statsBox.removeAllViews()
+        showStats(statsBox, routeEntry, currentRoute)
+        val n = currentRoute.turns.count { it.kind != TurnKind.ARRIVE }
+        turnsBox.add(button("Virages détectés ($n) ›") {
+            startActivity(Intent(this, TurnsActivity::class.java).putExtra(EXTRA_ID, routeId))
+        })
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        surfaceRequest++ // Les réponses d'un fil terminé ne doivent plus mettre à jour l'activité.
+        super.onDestroy()
+    }
+
+    private fun applyMode() {
+        val t = track ?: return
+        if (mode == TrackMode.SURFACE && !t.has(TrackMode.SURFACE)) mode = TrackMode.SLOPE
+        val coloring = t.coloring(mode)
+        map.coloring = coloring
+        profile.coloring = coloring
+        legendBox.removeAllViews()
+        legendBox.addView(trackModeChips(t, mode, dark = false, route = true, surfaceLoading = surfaceLoading) {
+            mode = it
+            applyMode()
+        })
+        val legend = if (mode == TrackMode.SURFACE) surfaceLegend(t, dark = false) else trackLegend(coloring, dark = false)
+        legendBox.addView(legend)
+        renderSurfaceStatus()
+        pointInfo.text = ""
+    }
+
+    private fun renderSurfaceStatus() {
+        val message = when {
+            surfaceLoading -> "Chargement du revêtement OpenStreetMap…"
+            surfaceError != null -> "Revêtement indisponible : $surfaceError"
+            else -> null
+        } ?: return
+        legendBox.addView(text(message, 13f))
+        if (surfaceError != null && !surfaceLoading && route?.lengthM?.let { it <= OverpassQuery.MAX_ROUTE_M } == true) {
+            legendBox.addView(button("Réessayer le revêtement") { fetchSurfaces(automatic = false) })
+        }
+    }
+
+    private data class SurfaceRequest(
+        val id: Int,
+        val route: Route,
+        val track: RideTrack,
+        val lat: DoubleArray,
+        val lon: DoubleArray,
+        val fingerprint: SurfaceFingerprint?,
+    )
+
+    /** Réserve une génération ; seul le fil appelant pourra ensuite exécuter cette requête. */
+    @Synchronized
+    private fun prepareSurfaceRequest(currentRoute: Route, currentTrack: RideTrack, automatic: Boolean): SurfaceRequest? {
+        if (destroyed || surfaceLoading || currentTrack.has(TrackMode.SURFACE)) return null
+        if (automatic && surfaceAttempted) return null
+        surfaceAttempted = true
+        if (currentRoute.lengthM > OverpassQuery.MAX_ROUTE_M) {
+            surfaceError = "itinéraire de ${km(currentRoute.lengthM)} ; maximum ${km(OverpassQuery.MAX_ROUTE_M)} pour Overpass."
+            return null
+        }
+        surfaceLoading = true
+        surfaceError = null
+        val request = ++surfaceRequest
+        return SurfaceRequest(request, currentRoute, currentTrack,
+            currentTrack.lat.copyOf(), currentTrack.lon.copyOf(), currentRoute.gpxFingerprint)
+    }
+
+    private fun fetchSurfaces(automatic: Boolean) {
+        val currentRoute = route ?: return
+        val currentTrack = track ?: return
+        val request = prepareSurfaceRequest(currentRoute, currentTrack, automatic) ?: run {
+            if (!surfaceLoading) applyMode()
+            return
+        }
+        applyMode()
+        thread(name = "revetement-overpass") { runSurfaceRequest(request) }
+    }
+
+    /** Exécuté dans le fil de lecture initial ou dans le fil d'une tentative manuelle. */
+    private fun runSurfaceRequest(request: SurfaceRequest) {
+        // Le réseau reste hors du fil principal ; la petite écriture JSON et le rendu sont postés.
+        val fetched = runCatching { OsmSurfaces().fetch(request.lat, request.lon) }
+        if (destroyed || isDestroyed) return
+        main.post {
+            if (destroyed || isDestroyed || request.id != surfaceRequest) return@post
+            if (track !== request.track) return@post
+            surfaceLoading = false
+            // Un Komoot apparu pendant le fetch reste prioritaire, y compris dans le fichier local.
+            if (fetched.isSuccess && request.track.has(TrackMode.SURFACE) &&
+                SurfaceProviders.normalize(request.track.surfaceProvider) == SurfaceProviders.KOMOOT) {
+                surfaceError = null
+                mode = TrackMode.SURFACE
+                renderRoute()
+                return@post
+            }
+            val saved = runCatching {
+                val values = fetched.getOrThrow()
+                if (values.size != request.lat.size) throw OsmSurfacesException("Nombre de revêtements incompatible avec le tracé.")
+                // Le routeId a pu être réimporté dans une autre activité pendant le fetch.
+                val before = routeStore.load(routeId)
+                if (!SurfaceSources.canSaveFetched(request.lat, request.lon, request.fingerprint,
+                        before?.coordinates, before?.gpxFingerprint, before?.surfaceProvider,
+                        request.track.surfaceProvider)) {
+                    throw OsmSurfacesException("itinéraire remplacé pendant le chargement ; rechargez-le avant de réessayer.")
+                }
+                val ok = routeStore.saveSurfaces(routeId, values, SurfaceProviders.OPEN_STREET_MAP,
+                    expectedFingerprint = request.fingerprint)
+                if (!ok) throw OsmSurfacesException(
+                    "itinéraire remplacé ou sauvegarde locale impossible ; rechargez-le avant de réessayer.")
+                // Revérifier la génération et les coordonnées effectivement relues après l'écriture.
+                val refreshed = routeStore.load(routeId)
+                if (!SurfaceSources.canSaveFetched(request.lat, request.lon, request.fingerprint,
+                        refreshed?.coordinates, refreshed?.gpxFingerprint, refreshed?.surfaceProvider,
+                        request.track.surfaceProvider)) {
+                    throw OsmSurfacesException("itinéraire remplacé pendant la sauvegarde ; rechargez-le avant de réessayer.")
+                }
+                // saveSurfaces convertit l'inverse vers le sens GPX ; load le reconvertit une fois.
+                // Sur un aller-retour, seule la valeur initiale sans intervalle peut changer.
+                val reloaded = refreshed!!.surfaces
+                val sameColors = reloaded.size == values.size &&
+                    (reloaded == values || reloaded.drop(1) == values.drop(1))
+                if (!sameColors) throw OsmSurfacesException("revêtements relus différents de la sauvegarde.")
+                refreshed to reloaded
+            }
+            saved.onSuccess { (refreshed, values) ->
+                val valuesToAttach = refreshed.surfaces.takeIf { it.size == request.track.size } ?: values
+                val provider = refreshed.surfaceProvider ?: SurfaceProviders.OPEN_STREET_MAP
+                request.track.withSurfaces(valuesToAttach, provider)
+                TrackCache.putSurfaces("route:$routeId", request.track, valuesToAttach, provider)
+                route = refreshed
+                surfaceError = null
+                mode = TrackMode.SURFACE
+                renderRoute()
+            }
+            saved.onFailure {
+                mode = TrackMode.SLOPE
+                surfaceError = (it.message ?: "erreur réseau").take(240)
+                renderRoute()
             }
         }
     }
 
-    /** Gros chiffres (comme pour les sorties), parcours et revêtement (Komoot). */
+    private fun openFullScreen() {
+        val t = track ?: return
+        TrackCache.put("route:$routeId", t)
+        startActivity(Intent(this, RideMapActivity::class.java)
+            .putExtra(RideMapActivity.EXTRA_NAME, "route:$routeId")
+            .putExtra(RideMapActivity.EXTRA_MODE, mode.name))
+    }
+
+    /** Gros chiffres (comme pour les sorties), parcours et revêtement sauvegardé. */
     private fun showStats(box: LinearLayout, entry: Routes.Entry, route: Route) {
         val st = RouteStats.of(route)
         val speed = Settings(this).weatherSpeedKmh.coerceAtLeast(5)
@@ -409,26 +610,7 @@ class RouteActivity : Activity() {
         if (st.climbs > 0) line(box, "Montées de 3 % et plus", "${st.climbs} · ${km(st.climbM)}")
         line(box, "Virages annoncés", "${entry.turns}")
         line(box, "Boucle", if (st.endGapM < 300) "oui" else "non (arrivée à ${km(st.endGapM)} du départ)")
-        // Revêtement : seulement pour un tour Komoot, demandé à Komoot (pas dans le GPX).
-        val base = entry.id.removeSuffix("-inv")
-        if (base.startsWith("komoot-") && Komoot(this).connected) {
-            val surf = box.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
-            thread(name = "revetement") {
-                val parts = runCatching { Komoot(this).tour(base.removePrefix("komoot-")).surfaces }.getOrNull().orEmpty()
-                main.post {
-                    if (isDestroyed || parts.isEmpty()) return@post
-                    surf.add(section("REVÊTEMENT"))
-                    val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                    val colors = intArrayOf(SPOOR_ORANGE, Color.rgb(0xA8, 0x5A, 0x14), Color.rgb(0x5A, 0x3A, 0x1A), Color.rgb(0x8A, 0x84, 0x7C), Color.rgb(0x3A, 0x36, 0x32))
-                    parts.forEachIndexed { i, (_, part) ->
-                        bar.addView(View(this).apply { setBackgroundColor(colors[i % colors.size]) },
-                            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, part.toFloat()))
-                    }
-                    surf.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(12)))
-                    surf.add(text(parts.joinToString(" · ") { (label, part) -> "$label ${Math.round(part * 100)} %" }, 13f).apply { alpha = 0.75f })
-                }
-            }
-        }
+        // La légende du revêtement reste près de la carte, dans legendBox, sans doublon ici.
     }
 
     private fun big(value: String, label: String): LinearLayout = column().apply {

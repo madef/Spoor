@@ -2,14 +2,11 @@ package io.github.madef.spoor
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -18,19 +15,33 @@ import kotlin.concurrent.thread
 
 /**
  * Détail d'un tour Komoot ou d'un itinéraire Strava avant import : carte hors ligne, profil,
- * chiffres (et revêtement pour Komoot). [EXTRA_SOURCE] = « komoot » (défaut) ou « strava ».
+ * chiffres et revêtement Komoot ou OpenStreetMap. [EXTRA_SOURCE] = « komoot » (défaut) ou « strava ».
  */
 class TourPreviewActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var root: LinearLayout
+    private var initialStatus: TextView? = null
     private var source = SOURCE_KOMOOT
+    @Volatile private var detail: Komoot.TourDetail? = null
+    @Volatile private var track: RideTrack? = null
+    private var map: TrackMapView? = null
+    private var profile: TrackProfileView? = null
+    private var pointInfo: TextView? = null
+    private var modeBox: LinearLayout? = null
+    @Volatile private var mode = TrackMode.SLOPE
+    @Volatile private var surfaceLoading = false
+    @Volatile private var surfaceAttempted = false
+    @Volatile private var surfaceError: String? = null
+    @Volatile private var surfaceRequest = 0
+    @Volatile private var destroyed = false
 
     /** Itinéraire Strava sous la même forme qu'un tour Komoot (sans D− ni revêtement). */
     private fun stravaDetail(id: String): Komoot.TourDetail {
         val strava = Strava(this)
         val r = strava.route(id)
-        return Komoot.TourDetail(id, r.name, r.sport, r.date, "", r.distanceM, r.movingS, r.gainM, Double.NaN, emptyList(), strava.routeGpx(id))
+        return Komoot.TourDetail(id, r.name, r.sport, r.date, "", r.distanceM, r.movingS, r.gainM, Double.NaN,
+            emptyList(), strava.routeGpx(id), emptyList())
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,52 +50,78 @@ class TourPreviewActivity : Activity() {
         source = if (intent.getStringExtra(EXTRA_SOURCE) == SOURCE_STRAVA) SOURCE_STRAVA else SOURCE_KOMOOT
         title = intent.getStringExtra(EXTRA_NAME) ?: if (source == SOURCE_STRAVA) "Itinéraire Strava" else "Tour Komoot"
         root = column()
-        root.add(text("Chargement…", 15f))
+        initialStatus = root.add(text("Chargement de l’itinéraire et du revêtement…", 15f)) as TextView
         setContentView(ScrollView(this).apply { addView(root) })
         thread(name = "apercu-$source") {
             val result = runCatching {
                 val d = if (source == SOURCE_STRAVA) stravaDetail(id) else Komoot(this).tour(id)
                 Dem.init(this)
                 val p = GpxReader.parse(d.gpx)
-                d to RideTrack.fromPoints(p.lat, p.lon, p.ele)
+                val t = RideTrack.fromPoints(p.lat, p.lon, p.ele)
+                val values = Surfaces.intervalsFromKomoot(d.surfaceSegments, t.size)
+                if (values.isNotEmpty()) t.withSurfaces(values, SurfaceProviders.KOMOOT)
+                d to t
             }
+            val initial = result.getOrNull()
+            if (initial != null) {
+                detail = initial.first
+                // Réconcilier avec le cache avant toute décision : put peut restaurer des surfaces valides.
+                TrackCache.put("$source:${initial.first.id}", initial.second)
+                track = initial.second
+                if (initial.second.has(TrackMode.SURFACE)) mode = TrackMode.SURFACE
+            }
+            val request = if (initial != null && !initial.second.has(TrackMode.SURFACE)) {
+                prepareSurfaceRequest(initial.first.id, initial.second, automatic = true)
+            } else null
+            if (destroyed || isDestroyed) return@thread
             main.post {
-                if (isDestroyed) return@post
-                result.onFailure { root.removeAllViews(); root.add(text("Lecture impossible : ${it.message}", 15f)) }
+                if (destroyed || isDestroyed) return@post
+                if (request != null) initialStatus?.text = "Chargement du revêtement OpenStreetMap…"
+                result.onFailure {
+                    root.removeAllViews()
+                    initialStatus = null
+                    root.add(text("Lecture impossible : ${it.message}", 15f))
+                }
                 result.onSuccess { (d, t) -> render(d, t) }
             }
+            // Le rendu est posté avant le résultat réseau ; le fetch reste dans ce fil initial.
+            if (request != null) runSurfaceRequest(request)
         }
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        surfaceRequest++
+        super.onDestroy()
     }
 
     private fun render(d: Komoot.TourDetail, t: RideTrack) {
         title = d.name
         root.removeAllViews()
+        initialStatus = null
         root.add(text(listOfNotNull(
             Komoot.sportLabel(d.sport).ifEmpty { null }?.replaceFirstChar { it.uppercase() },
             d.date.takeIf { it.length == 10 }?.let { (if (source == SOURCE_STRAVA) "créé le " else "prévu le ") + "${it.substring(8, 10)}/${it.substring(5, 7)}/${it.substring(0, 4)}" },
             Komoot.gradeLabel(d.difficulty).ifEmpty { null },
         ).joinToString(" · "), 14f).apply { alpha = 0.7f })
 
-        // Carte hors ligne et profil, colorés selon la pente comme dans Mes sorties.
+        // Carte hors ligne et profil, avec le même choix Pente/Revêtement que l'itinéraire importé.
+        // Le track a déjà été réconcilié avec TrackCache dans le thread initial.
         val key = "$source:${d.id}"
-        TrackCache.put(key, t)
-        val coloring = t.coloring(TrackMode.SLOPE)
-        val map = TrackMapView(this, interactive = false).apply {
-            track = t
-            this.coloring = coloring
-            setOnClickListener {
-                startActivity(Intent(this@TourPreviewActivity, RideMapActivity::class.java)
-                    .putExtra(RideMapActivity.EXTRA_NAME, key).putExtra(RideMapActivity.EXTRA_MODE, TrackMode.SLOPE.name))
-            }
-        }
+        val map = TrackMapView(this, interactive = true).apply { track = t }
+        this.map = map
         root.addView(map, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260)).apply { topMargin = dp(12) })
-        root.add(text("Appui sur la carte : plein écran", 12f).apply { alpha = 0.6f })
-        root.addView(trackLegend(coloring, dark = false), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
-        val profile = TrackProfileView(this).apply { track = t; this.coloring = coloring }
+        modeBox = root.add(column().apply { setPadding(0, dp(6), 0, 0) }) as LinearLayout
+        root.add(button("Plein écran") { openFullScreen() })
+        val profile = TrackProfileView(this).apply { track = t }
+        this.profile = profile
         val pointInfo = text("", 13f).apply { alpha = 0.7f }
-        profile.onSelect = { i -> map.selected = i; pointInfo.text = if (i >= 0) t.describe(i) else "" }
+        this.pointInfo = pointInfo
+        profile.onSelect = { i -> selectPoint(i) }
+        map.onSelect = { i -> if (i >= 0) selectPoint(i) }
         root.addView(profile, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(90)).apply { topMargin = dp(10) })
         root.add(pointInfo)
+        applyMode()
 
         val r1 = row()
         r1.add(big(Fmt.km(d.distanceM), "distance"), 1f)
@@ -96,23 +133,6 @@ class TourPreviewActivity : Activity() {
         r2.add(big("${Fmt.int(down)} m", "dénivelé −"), 1f)
         root.add(r2)
 
-        if (d.surfaces.isNotEmpty()) {
-            root.add(section("REVÊTEMENT"))
-            val bar = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                background = GradientDrawable().apply { cornerRadius = dp(6).toFloat() }
-                clipToOutline = true
-            }
-            val legend = text("", 13f).apply { alpha = 0.75f }
-            d.surfaces.forEachIndexed { i, (_, part) ->
-                bar.addView(View(this).apply { setBackgroundColor(SURFACE_COLORS[i % SURFACE_COLORS.size]) },
-                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, part.toFloat()))
-            }
-            root.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(12)))
-            legend.text = d.surfaces.joinToString("   ") { (label, part) -> "$label ${Math.round(part * 100)} %" }
-            root.add(legend)
-        }
-
         root.add(section("CARTE HORS LIGNE"))
         val mapStatus = root.add(text("Vérification…", 15f)) as TextView
         val mapBox = root.add(column().apply { setPadding(0, 0, 0, 0) }) as LinearLayout
@@ -120,7 +140,7 @@ class TourPreviewActivity : Activity() {
             val start = OfflineMaps.covers(this, t.lat.first(), t.lon.first())
             val end = OfflineMaps.covers(this, t.lat.last(), t.lon.last())
             main.post {
-                if (isDestroyed) return@post
+                if (destroyed || isDestroyed) return@post
                 mapStatus.text = when {
                     start != null && end != null -> "Couvert ($start${if (end != start) ", $end" else ""})"
                     start != null || end != null -> "Couvert en partie seulement : ajoute la région voisine."
@@ -157,13 +177,151 @@ class TourPreviewActivity : Activity() {
         if (known) root.add(text("Déjà importé : « Mettre à jour » remplace le tracé par la version actuelle de $app.", 13f).apply { alpha = 0.6f })
     }
 
+    private fun selectPoint(i: Int) {
+        val t = track ?: return
+        map?.selected = i
+        profile?.selected = i
+        pointInfo?.text = t.describe(i, mode)
+    }
+
+    private fun applyMode() {
+        val t = track ?: return
+        if (mode == TrackMode.SURFACE && !t.has(TrackMode.SURFACE)) mode = TrackMode.SLOPE
+        val coloring = t.coloring(mode)
+        map?.coloring = coloring
+        profile?.coloring = coloring
+        val box = modeBox ?: return
+        box.removeAllViews()
+        box.addView(trackModeChips(t, mode, dark = false, route = true, surfaceLoading = surfaceLoading) {
+            mode = it
+            applyMode()
+        })
+        box.addView(if (mode == TrackMode.SURFACE) surfaceLegend(t, dark = false) else trackLegend(coloring, dark = false))
+        val message = when {
+            surfaceLoading -> "Chargement du revêtement OpenStreetMap…"
+            surfaceError != null -> "Revêtement indisponible : $surfaceError"
+            else -> null
+        }
+        if (message != null) box.add(text(message, 13f))
+        if (surfaceError != null && !surfaceLoading && t.lengthM <= OverpassQuery.MAX_ROUTE_M) {
+            box.add(button("Réessayer le revêtement") { fetchSurfaces(automatic = false) })
+        }
+        pointInfo?.text = ""
+    }
+
+    private data class SurfaceRequest(val id: Int, val detailId: String, val track: RideTrack)
+
+    @Synchronized
+    private fun prepareSurfaceRequest(detailId: String, t: RideTrack, automatic: Boolean): SurfaceRequest? {
+        if (destroyed || surfaceLoading || t.has(TrackMode.SURFACE)) return null
+        if (automatic && surfaceAttempted) return null
+        surfaceAttempted = true
+        if (t.lengthM > OverpassQuery.MAX_ROUTE_M) {
+            surfaceError = "itinéraire de ${Fmt.km(t.lengthM)} ; maximum ${Fmt.km(OverpassQuery.MAX_ROUTE_M)} pour Overpass."
+            return null
+        }
+        surfaceLoading = true
+        surfaceError = null
+        return SurfaceRequest(++surfaceRequest, detailId, t)
+    }
+
+    /** Fetch d'aperçu uniquement : aucune écriture dans Routes avant l'import explicite. */
+    private fun fetchSurfaces(automatic: Boolean) {
+        val t = track ?: return
+        val request = prepareSurfaceRequest(detail?.id ?: return, t, automatic) ?: run {
+            if (!surfaceLoading) applyMode()
+            return
+        }
+        applyMode()
+        thread(name = "apercu-revetement") { runSurfaceRequest(request) }
+    }
+
+    private fun runSurfaceRequest(request: SurfaceRequest) {
+        val t = request.track
+        // Le cache peut avoir été enrichi entre la réservation et l'exécution de la requête.
+        if (t.has(TrackMode.SURFACE)) {
+            main.post {
+                if (destroyed || isDestroyed || request.id != surfaceRequest || track !== t) return@post
+                surfaceLoading = false
+                surfaceError = null
+                applyMode()
+            }
+            return
+        }
+        val result = runCatching { OsmSurfaces().fetch(t.lat, t.lon) }
+        if (destroyed || isDestroyed) return
+        main.post {
+            if (destroyed || isDestroyed || request.id != surfaceRequest || track !== t) return@post
+            // Ne jamais écraser des surfaces Komoot/OSM apparues pendant le fetch.
+            if (t.has(TrackMode.SURFACE)) {
+                surfaceLoading = false
+                surfaceError = null
+                applyMode()
+                return@post
+            }
+            surfaceLoading = false
+            result.onSuccess { values ->
+                if (values.size != t.size) {
+                    surfaceError = "nombre de revêtements incompatible avec le tracé."
+                    mode = TrackMode.SLOPE
+                } else {
+                    t.withSurfaces(values, SurfaceProviders.OPEN_STREET_MAP)
+                    TrackCache.putSurfaces("$source:${request.detailId}", t, values, SurfaceProviders.OPEN_STREET_MAP)
+                    surfaceError = null
+                    mode = TrackMode.SURFACE
+                }
+                applyMode()
+            }
+            result.onFailure {
+                mode = TrackMode.SLOPE
+                surfaceError = (it.message ?: "erreur réseau").take(240)
+                applyMode()
+            }
+        }
+    }
+
+    private fun openFullScreen() {
+        val d = detail ?: return
+        val t = track ?: return
+        val key = "$source:${d.id}"
+        TrackCache.put(key, t)
+        startActivity(Intent(this, RideMapActivity::class.java)
+            .putExtra(RideMapActivity.EXTRA_NAME, key)
+            .putExtra(RideMapActivity.EXTRA_MODE, mode.name))
+    }
+
+    @Synchronized
     private fun import(routes: Routes, d: Komoot.TourDetail, routeId: String, follow: Boolean) {
-        val result = runCatching { routes.importGpx(d.gpx, d.name, if (source == SOURCE_STRAVA) "Strava" else "Komoot", routeId) }
+        val t = track
+        val parsed = runCatching { GpxReader.parse(d.gpx) }.getOrNull()
+        val samePoints = t != null && parsed != null &&
+            parsed.lat.contentEquals(t.lat) && parsed.lon.contentEquals(t.lon)
+        val displayedSurfaces = t?.surfaces?.takeIf { samePoints && t.has(TrackMode.SURFACE) }.orEmpty()
+        // Les segments frais de ce détail sont explicitement importés comme Komoot, jamais comme OSM.
+        val provider = if (d.surfaceSegments.isNotEmpty()) SurfaceProviders.KOMOOT else t?.surfaceProvider
+        val result = runCatching {
+            routes.importGpx(d.gpx, d.name, if (source == SOURCE_STRAVA) "Strava" else "Komoot", routeId,
+                surfaceSegments = d.surfaceSegments,
+                perPointSurfaces = displayedSurfaces,
+                surfaceProvider = provider,
+                displayedCoordinates = t?.let { SurfaceCoordinates(it.lat, it.lon) })
+        }
+        // En cas d'échec, le fetch et son état restent intacts : sa réponse ou le bouton Réessayer restent utilisables.
         result.onFailure { Toast.makeText(this, "Import impossible : ${it.message}", Toast.LENGTH_LONG).show(); return }
-        TrackCache.get(this, "$source:${d.id}")?.let { TrackCache.put("route:$routeId", it) }
+        surfaceRequest++ // Import réussi : une réponse Overpass tardive ne doit plus modifier l'aperçu importé.
+        surfaceLoading = false
+        val imported = routes.load(routeId)
+        if (t != null && imported != null) {
+            val selection = SurfaceSources.chooseAfterImport(imported.size,
+                imported.surfaces, imported.surfaceProvider,
+                t.surfaces.takeIf { samePoints && t.has(TrackMode.SURFACE) }.orEmpty(), t.surfaceProvider,
+                samePoints, Surfaces.intervalsFromKomoot(d.surfaceSegments, imported.size).isNotEmpty())
+            t.withSurfaces(selection.surfaces, selection.provider)
+            TrackCache.put("route:$routeId", t)
+        }
         if (follow) {
             routes.activeId = routeId
-            if (Hub.serviceRunning) routes.load(routeId)?.let { Navigator.start(it) }
+            if (Hub.serviceRunning) imported?.let { Navigator.start(it) }
             Toast.makeText(this, "Itinéraire suivi : ${d.name}", Toast.LENGTH_SHORT).show()
         }
         startActivity(Intent(this, RouteActivity::class.java).putExtra(RouteActivity.EXTRA_ID, routeId))
@@ -186,9 +344,5 @@ class TourPreviewActivity : Activity() {
         const val EXTRA_SOURCE = "source"
         const val SOURCE_KOMOOT = "komoot"
         const val SOURCE_STRAVA = "strava"
-        private val SURFACE_COLORS = intArrayOf(
-            Color.rgb(0xFF, 0x8A, 0x1F), Color.rgb(0xB8, 0xB8, 0xB8), Color.rgb(0x8A, 0x5A, 0x2E),
-            Color.rgb(0xFF, 0xD0, 0x4A), Color.rgb(0x6E, 0x6E, 0x6E), Color.rgb(0xC0, 0x4A, 0x1A),
-        )
     }
 }

@@ -132,6 +132,8 @@ class Komoot(context: Context) {
         /** Revêtements (libellé, part de 0 à 1), du plus présent au moins présent. */
         val surfaces: List<Pair<String, Double>>,
         val gpx: String,
+        /** Tronçons Komoot remappés sur les points du GPX (bornes inclusives), avant conversion en intervalles. */
+        val surfaceSegments: List<SurfaceSegment> = emptyList(),
     )
 
     /** Détail d'un tour avec son tracé (converti en GPX, gardé en cache pour les vignettes et le plein écran). */
@@ -142,19 +144,33 @@ class Komoot(context: Context) {
             ?: throw KomootError(0, "Komoot n'a pas renvoyé le tracé de ce tour.")
         if (items.length() < 2) throw KomootError(0, "Tracé vide.")
         val name = json.optString("name", "Tour Komoot")
-        val n = items.length()
-        val lat = DoubleArray(n); val lon = DoubleArray(n); val cum = DoubleArray(n)
-        val sb = StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"Spoor\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n<trk><name>")
-            .append(xml(name)).append("</name><trkseg>\n")
-        for (i in 0 until n) {
+        val points = (0 until items.length()).map { i ->
             val p = items.getJSONObject(i)
-            lat[i] = p.getDouble("lat"); lon[i] = p.getDouble("lng")
-            if (i > 0) cum[i] = cum[i - 1] + Geo.distance(lat[i - 1], lon[i - 1], lat[i], lon[i])
-            sb.append("<trkpt lat=\"").append(lat[i]).append("\" lon=\"").append(lon[i]).append("\">")
-            if (p.has("alt")) sb.append("<ele>").append(p.getDouble("alt")).append("</ele>")
-            sb.append("</trkpt>\n")
+            KomootGpxPoint(p.getDouble("lat"), p.getDouble("lng"), if (p.has("alt")) p.getDouble("alt") else null)
         }
-        val gpx = sb.append("</trkseg></trk>\n</gpx>\n").toString()
+        // Tous les items restent dans le GPX pour préserver les altitudes, y compris celles d'un
+        // doublon suivi d'un doublon sans alt. Seuls les calculs et les indices de surfaces utilisent
+        // les points que GpxReader conservera à la relecture.
+        val gpx = KomootGpx.write(name, points)
+        val deduplicated = Surfaces.deduplicateCoordinates(points.map { it.lat to it.lon })
+        val n = deduplicated.coordinates.size
+        if (n < 2) throw KomootError(0, "Tracé vide.")
+        val lat = DoubleArray(n) { deduplicated.coordinates[it].first }
+        val lon = DoubleArray(n) { deduplicated.coordinates[it].second }
+        val cum = DoubleArray(n)
+        for (i in 1 until n) cum[i] = cum[i - 1] + Geo.distance(lat[i - 1], lon[i - 1], lat[i], lon[i])
+        val embeddedSurfaces = json.optJSONObject("_embedded")?.optJSONObject("surfaces")?.optJSONArray("items")
+        val surfaceSegments = if (embeddedSurfaces == null) emptyList() else
+            Surfaces.remapSegments(Surfaces.parseKomoot((0 until embeddedSurfaces.length()).mapNotNull { i ->
+                embeddedSurfaces.optJSONObject(i)?.let { o ->
+                    val item = HashMap<String, Any?>()
+                    item["from"] = o.opt("from")
+                    item["to"] = o.opt("to")
+                    item["element"] = o.opt("element")
+                    item["type"] = o.opt("type")
+                    item
+                }
+            }), deduplicated.keptIndexBySourceIndex)
         runCatching {
             java.io.File(cacheDir, "$id.gpx").writeText(gpx)
             java.io.File(cacheDir, "$id.stamp").writeText(json.optString("changed_at"))
@@ -162,7 +178,7 @@ class Komoot(context: Context) {
         return TourDetail(id, name, json.optString("sport"), json.optString("date").take(10),
             json.optJSONObject("difficulty")?.optString("grade") ?: "",
             json.optDouble("distance", cum[n - 1]), json.optLong("duration", 0), json.optDouble("elevation_up", 0.0),
-            json.optDouble("elevation_down", 0.0), surfaces(json, cum), gpx)
+            json.optDouble("elevation_down", 0.0), surfaces(json, cum, surfaceSegments), gpx, surfaceSegments)
     }
 
     /** Tracé déjà lu (null s'il n'est pas en cache ou si le tour a changé depuis, quand [changedAt] est donné). */
@@ -176,10 +192,17 @@ class Komoot(context: Context) {
     /** Tracé du tour, depuis le cache s'il est à jour, sinon depuis Komoot. */
     fun gpxFor(t: TourSummary): String = cachedGpx(t.id, t.changedAt) ?: tour(t.id).gpx
 
-    /** Revêtements : parts globales si Komoot les donne, sinon calculées sur les tronçons (from/to = indices de points). */
-    private fun surfaces(json: JSONObject, cum: DoubleArray): List<Pair<String, Double>> {
-        val arr = json.optJSONObject("summary")?.optJSONArray("surfaces") ?: json.optJSONArray("surfaces")
-            ?: json.optJSONObject("_embedded")?.optJSONObject("surfaces")?.optJSONArray("items") ?: return emptyList()
+    /**
+     * Résumé : les parts globales summary restent prioritaires. À défaut, les segments localisés
+     * sont convertis en parts par distance ; les anciens tableaux from/to restent aussi lus.
+     */
+    private fun surfaces(json: JSONObject, cum: DoubleArray, segments: List<SurfaceSegment> = emptyList()): List<Pair<String, Double>> {
+        val summary = json.optJSONObject("summary")?.optJSONArray("surfaces") ?: json.optJSONArray("surfaces")
+        if (summary == null && segments.isNotEmpty()) {
+            return Surfaces.percentagesByDistance(cum, Surfaces.intervalsFromKomoot(segments, cum.size))
+                .filter { it.second >= 0.005 }.map { it.first.label to it.second }
+        }
+        val arr = summary ?: json.optJSONObject("_embedded")?.optJSONObject("surfaces")?.optJSONArray("items") ?: return emptyList()
         val total = cum.last().coerceAtLeast(1.0)
         val parts = LinkedHashMap<String, Double>()
         for (i in 0 until arr.length()) {
@@ -227,8 +250,6 @@ class Komoot(context: Context) {
 
     private fun basic(user: String, pass: String) =
         "Basic " + Base64.encodeToString("$user:$pass".toByteArray(), Base64.NO_WRAP)
-
-    private fun xml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     // --- Chiffrement du jeton (AES-GCM, clé non exportable du Keystore Android) ---
 
