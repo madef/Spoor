@@ -6,6 +6,12 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 import kotlin.math.cos
 
@@ -14,119 +20,241 @@ class OsmSurfacesTest {
     private val lon0 = 6.0
 
     @Test
-    fun requeteOverpassEstUneBoundingBoxAvecMargeEtSeulementHighway() {
+    fun requeteOverpassEstUnAroundDeQuaranteMetresAvecSeulementHighway() {
         val previous = Locale.getDefault()
         try {
             Locale.setDefault(Locale.FRANCE)
             val query = OverpassQuery.build(listOf(OsmPoint(45.123456, 6.654321)))
-            assertTrue(query.startsWith("[out:json][timeout:60];way[\"highway\"]("))
-            assertTrue(query.endsWith(");out tags geom;\n"))
-            val coordinates = Regex("\\((-?[0-9.]+),(-?[0-9.]+),(-?[0-9.]+),(-?[0-9.]+)\\)")
-                .find(query)!!.groupValues.drop(1).map { it.toDouble() }
-            val (south, west, north, east) = coordinates
-            assertTrue(south < 45.123456 && north > 45.123456)
-            assertTrue(west < 6.654321 && east > 6.654321)
-            assertEquals(OverpassQuery.BBOX_MARGIN_M,
-                OsmGeo.distanceM(OsmPoint(45.123456, 6.654321), OsmPoint(south, 6.654321)), 0.05)
-            assertFalse(query.contains("around:"))
+            assertEquals("[out:json][timeout:60];way(around:40,45.123456,6.654321)[\"highway\"];out tags geom;\n", query)
             assertFalse(query.contains("45,123456"))
             assertFalse(query.contains("Secret"))
             assertFalse(query.contains("<gpx"))
             assertFalse(query.contains("trkpt"))
             assertFalse(query.contains("name"))
+            assertFalse(query.contains("source"))
         } finally {
             Locale.setDefault(previous)
         }
     }
 
     @Test
-    fun antiméridienEstDecoupeEnDeuxBoundingBoxesLocalesEtCouvreLesDeuxCotes() {
+    fun antimeridienResteLocalAvecDesLongitudesNormaliseesSansDoublerLesRequetes() {
         val points = listOf(OsmPoint(lat0, 179.9999), OsmPoint(lat0, -179.9999))
         val queries = OverpassQuery.buildAll(points)
-        assertEquals(2, queries.size)
-        val boxes = queries.map { bbox(it) }
-        assertTrue(boxes.any { it[1] > 179.9 && it[3] == 180.0 })
-        assertTrue(boxes.any { it[1] == -180.0 && it[3] < -179.9 })
-        boxes.forEach { box ->
-            assertTrue("bbox trop large : $box", box[3] - box[1] < 0.01)
-            assertTrue(box[1] >= -180.0 && box[3] <= 180.0)
-        }
-        // Les deux extrémités et la marge de 40 m sont couvertes par au moins une zone.
-        assertTrue(boxes.any { it[1] <= 179.9999 && 179.9999 <= it[3] })
-        assertTrue(boxes.any { it[1] <= -179.9999 && -179.9999 <= it[3] })
+        assertEquals(1, queries.size)
+        val coordinates = aroundPoints(queries.single())
+        assertEquals(179.9999, coordinates.first().lon, 0.0000001)
+        assertEquals(-179.9999, coordinates.last().lon, 0.0000001)
+        assertTrue(coordinates.all { it.lon >= -180.0 && it.lon <= 180.0 })
+        assertTrue(coordinates.zipWithNext().all { (a, b) ->
+            OsmGeo.distanceM(a, b) <= OverpassQuery.SAMPLE_STEP_M + OverpassQuery.EPSILON_M
+        })
         assertEquals(queries, OverpassQuery.plan(
             doubleArrayOf(lat0, lat0), doubleArrayOf(179.9999, -179.9999)))
-        val reverse = OverpassQuery.buildAll(points.asReversed())
-        assertEquals(2, reverse.size)
-        reverse.map { bbox(it) }.forEach { box ->
-            assertTrue("bbox inverse trop large : $box", box[3] - box[1] < 0.01)
-        }
-        assertTrue(reverse.map { bbox(it) }.any { it[1] > 179.9 && it[3] == 180.0 })
-        assertTrue(reverse.map { bbox(it) }.any { it[1] == -180.0 && it[3] < -179.9 })
-        // Une longitude exactement à 180° a sa marge des deux côtés : deux petites zones locales.
-        val dateline = OverpassQuery.buildAll(listOf(OsmPoint(lat0, 180.0))).map { bbox(it) }
-        assertEquals(2, dateline.size)
-        dateline.forEach { box -> assertTrue(box[3] - box[1] < 0.01) }
-        assertTrue(dateline.any { it[1] > 179.9 && it[3] == 180.0 })
-        assertTrue(dateline.any { it[1] == -180.0 && it[3] < -179.9 })
+        val dateline = aroundPoints(OverpassQuery.build(listOf(OsmPoint(lat0, 180.0))))
+        assertEquals(180.0, dateline.single().lon, 0.0)
+        val negativeDateline = aroundPoints(OverpassQuery.build(listOf(OsmPoint(lat0, -180.0))))
+        assertEquals(-180.0, negativeDateline.single().lon, 0.0)
     }
 
     @Test
-    fun partiesAntimeridienComptentDansLePlafondDeRequetes() {
-        // Un franchissement unique ajoute une bbox : 200 km = 41 requêtes, 249 km = 51 et est refusé.
-        val startLon = 179.0
-        val (lat200, lon200) = eastLine(200_000.0)
-        val shiftedLon200 = DoubleArray(lon200.size) { normalizeTestLongitude(startLon + lon200[it] - lon0) }
-        assertEquals(41, OverpassQuery.plan(lat200, shiftedLon200).size)
-        val (lat249, lon249) = eastLine(249_000.0)
-        val shiftedLon249 = DoubleArray(lon249.size) { normalizeTestLongitude(startLon + lon249[it] - lon0) }
-        try {
-            OverpassQuery.plan(lat249, shiftedLon249)
-            fail("La bbox supplémentaire de l'antiméridien doit compter dans le plafond")
-        } catch (expected: OsmSurfacesException) {
-            assertTrue(expected.message!!.contains("50"))
-        }
+    fun antimeridienSurUnLongTraceNeChangePasLeNombreDeRequetes() {
+        val (lat, lon) = eastLine(200_000.0)
+        val shifted = DoubleArray(lon.size) { normalizeTestLongitude(179.0 + lon[it] - lon0) }
+        val queries = OverpassQuery.plan(lat, shifted)
+        assertEquals(OverpassQuery.plan(lat, lon).size, queries.size)
+        assertTrue(queries.flatMap { aroundPoints(it) }.all { it.lon >= -180.0 && it.lon <= 180.0 })
+        assertTrue(queries.flatMap { aroundPoints(it) }.any { it.lon < -179.0 })
+        assertTrue(queries.flatMap { aroundPoints(it) }.any { it.lon > 179.0 })
     }
 
     @Test
-    fun requetesSontDecoupeesEnBoundingBoxesDeCinqKm() {
+    fun doublonsEtPetitsDeplacementSontDedupliquesSansPerdreLaFin() {
+        val end = east(OverpassQuery.EPSILON_M / 2)
+        val samples = OverpassQuery.sample(listOf(
+            OsmPoint(lat0, lon0), OsmPoint(lat0, lon0), end, end))
+        assertEquals(1, samples.size)
+        assertEquals(0.0, OsmGeo.distanceM(samples.single(), OsmPoint(lat0, lon0)), OverpassQuery.EPSILON_M)
+        val route = listOf(OsmPoint(lat0, lon0), OsmPoint(lat0, lon0), east(100.0), east(100.0))
+        val sampled = OverpassQuery.sample(route)
+        assertEquals(east(100.0), sampled.last())
+        assertTrue(sampled.zipWithNext().all { (a, b) ->
+            OsmGeo.distanceM(a, b) <= OverpassQuery.SAMPLE_STEP_M + OverpassQuery.EPSILON_M
+        })
+    }
+
+    @Test
+    fun pointsSontRegroupesParCentEtRequetesBornes() {
         val (lat, lon) = eastLine(12_000.0)
         val queries = OverpassQuery.plan(lat, lon)
-        assertEquals(3, queries.size)
+        assertEquals(2, queries.size)
+        assertEquals(161, queries.sumOf { aroundPoints(it).size }) // 0, 75, … 12 000 m.
         queries.forEach { query ->
-            assertEquals(1, Regex("way\\[\\\"highway\\\"\\]\\(").findAll(query).count())
-            assertFalse(query.contains("around:"))
-            assertTrue(query.contains("out tags geom;"))
+            assertEquals(1, Regex("way\\(around:").findAll(query).count())
+            assertTrue(query.contains(")[\"highway\"];out tags geom;"))
+            assertTrue(aroundPoints(query).size <= OverpassQuery.POINTS_PER_REQUEST)
         }
-        // Les bbox de tronçons consécutifs se chevauchent grâce à leur marge de 40 m.
-        val boxes = queries.map { bbox(it) }
-        for (i in 1 until boxes.size) {
-            assertTrue(boxes[i][0] <= boxes[i - 1][2]) // sud suivant <= nord précédent
-            assertTrue(boxes[i][1] <= boxes[i - 1][3]) // ouest suivant <= est précédent
+        val densePoints = List(OverpassQuery.POINTS_PER_REQUEST * 2 + 1) { i ->
+            OsmPoint(lat0, lon0 + metersToLon(i * 1.0))
         }
+        // La simplification et le rééchantillonnage bornent un GPX dense.
+        val denseChunks = OverpassQuery.buildAll(densePoints)
+        assertEquals(1, denseChunks.size)
+        assertTrue(aroundPoints(denseChunks.single()).size <= OverpassQuery.POINTS_PER_REQUEST)
+        val spaced = List(OverpassQuery.POINTS_PER_REQUEST * 2 + 1) { i ->
+            OsmPoint(lat0, lon0 + metersToLon(i * OverpassQuery.SAMPLE_STEP_M))
+        }
+        val chunks = OverpassQuery.buildAll(spaced)
+        assertEquals(3, chunks.size)
+        assertEquals(listOf(100, 100, 1), chunks.map { aroundPoints(it).size })
     }
 
     @Test
-    fun longIntervalleEtDoublonsRestentCouvertsSansAncienEchantillonnage() {
-        val (lat, lon) = eastLine(OverpassQuery.MAX_CHUNK_M * 2)
-        assertEquals(2, OverpassQuery.plan(lat, lon).size)
+    fun longIntervalleEstEchantillonneEtLeCouloirConserveSesExtremites() {
+        val samples = OverpassQuery.sample(listOf(OsmPoint(lat0, lon0), east(1_000.0)))
+        assertEquals(15, samples.size)
+        assertEquals(OsmPoint(lat0, lon0), samples.first())
+        assertEquals(east(1_000.0), samples.last())
+        for (i in 1 until samples.size) {
+            val distance = OsmGeo.distanceM(samples[i - 1], samples[i])
+            assertTrue("intervalle de $distance m", distance <= OverpassQuery.SAMPLE_STEP_M + OverpassQuery.EPSILON_M)
+        }
+        // Le couloir est échantillonné le long du segment, pas seulement à ses deux sommets GPX.
+        for (distance in listOf(0.0, 75.0, 150.0, 500.0, 999.0, 1_000.0)) {
+            val point = east(distance)
+            assertTrue(samples.any { OsmGeo.distanceM(point, it) <= OverpassQuery.RADIUS_M })
+        }
+        val dense = OverpassQuery.sample(List(101) { i -> east(i * 10.0) })
+        assertEquals(15, dense.size) // Un GPX dense ne multiplie pas les cercles.
+        val again = OverpassQuery.sample(dense)
+        assertEquals(dense.size, again.size)
+        for (i in dense.indices) {
+            assertEquals(dense[i].lat, again[i].lat, 0.000000001)
+            assertEquals(dense[i].lon, again[i].lon, 0.000000001)
+        }
         assertEquals(emptyList<String>(), OverpassQuery.plan(doubleArrayOf(), doubleArrayOf()))
         assertEquals(1, OverpassQuery.plan(
             doubleArrayOf(lat0, lat0, lat0), doubleArrayOf(lon0, lon0, lon0)).size)
         assertEquals(1, OverpassQuery.plan(doubleArrayOf(lat0), doubleArrayOf(lon0)).size)
-        // Même un très court déplacement non nul doit être inclus dans la bbox.
         val tinyLat = doubleArrayOf(lat0, lat0)
         val tinyLon = doubleArrayOf(lon0, lon0 + 0.000000000001)
-        assertEquals(1, OverpassQuery.plan(tinyLat, tinyLon).size)
+        assertEquals(1, aroundPoints(OverpassQuery.plan(tinyLat, tinyLon).single()).size)
     }
 
     @Test
-    fun traceDe200KmEstAccepteEtLimiteExacteEst250Km() {
+    fun couvertureGeometriqueContinueSurLigneDroiteEtDansUnVirage() {
+        val routes = listOf(
+            listOf(OsmPoint(lat0, lon0), east(2_000.0)),
+            listOf(
+                OsmPoint(lat0, lon0),
+                east(500.0),
+                north(500.0, east(500.0)),
+                north(500.0, east(1_500.0)),
+            ),
+        )
+        for (route in routes) {
+            val samples = OverpassQuery.sample(route)
+            assertTrue(route.all { original ->
+                samples.any { OsmGeo.distanceM(original, it) <= OverpassQuery.SIMPLIFY_TOLERANCE_M + OverpassQuery.EPSILON_M }
+            })
+            for (i in 1 until route.size) {
+                val a = route[i - 1]
+                val b = route[i]
+                val length = OsmGeo.distanceM(a, b)
+                val pieces = (length * 4).toInt().coerceAtLeast(1)
+                for (piece in 0..pieces) {
+                    val point = OsmGeo.interpolate(a, b, piece.toDouble() / pieces)
+                    val nearest = samples.minOf { OsmGeo.distanceM(point, it) }
+                    assertTrue("point hors couloir, distance=$nearest", nearest <= OverpassQuery.RADIUS_M)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun couvertureResteBornesSurPlusieursViragesDeterministes() {
+        val route = arrayListOf(OsmPoint(lat0, lon0))
+        var current = route.first()
+        val random = java.util.Random(4)
+        var heading = random.nextDouble() * 2 * Math.PI
+        repeat(40) {
+            heading += random.nextDouble() * 3.0 - 1.5
+            val distance = 0.1 + random.nextDouble() * 199.9
+            current = OsmPoint(
+                current.lat + metersToLat(distance * kotlin.math.cos(heading)),
+                current.lon + metersToLon(distance * kotlin.math.sin(heading)))
+            route += current
+        }
+        val samples = OverpassQuery.sample(route)
+        for (i in 1 until route.size) {
+            val a = route[i - 1]
+            val b = route[i]
+            val pieces = (OsmGeo.distanceM(a, b) * 2).toInt().coerceAtLeast(1)
+            for (piece in 0..pieces) {
+                val point = OsmGeo.interpolate(a, b, piece.toDouble() / pieces)
+                val nearest = samples.minOf { OsmGeo.distanceM(point, it) }
+                assertTrue("distance=$nearest", nearest <= OverpassQuery.RADIUS_M)
+            }
+        }
+    }
+
+    @Test
+    fun limitesNumeriquesOntUneEpsilonEtDedupliquentLesExtremites() {
+        val exact = OsmGeo.distanceM(OsmPoint(lat0, lon0), east(OverpassQuery.SAMPLE_STEP_M))
+        assertTrue(kotlin.math.abs(exact - OverpassQuery.SAMPLE_STEP_M) < 0.001)
+        val exactSamples = OverpassQuery.sample(listOf(OsmPoint(lat0, lon0), east(OverpassQuery.SAMPLE_STEP_M)))
+        assertEquals(2, exactSamples.size)
+        val justAbove = OverpassQuery.sample(listOf(OsmPoint(lat0, lon0),
+            east(OverpassQuery.SAMPLE_STEP_M + OverpassQuery.EPSILON_M / 2)))
+        assertEquals(2, justAbove.size) // Pas de second point presque identique à l'extrémité.
+        val clearlyAbove = OverpassQuery.sample(listOf(OsmPoint(lat0, lon0),
+            east(OverpassQuery.SAMPLE_STEP_M + 2 * OverpassQuery.EPSILON_M)))
+        assertEquals(3, clearlyAbove.size)
+        val nearDuplicate = east(OverpassQuery.EPSILON_M / 2)
+        assertEquals(1, OverpassQuery.sample(listOf(OsmPoint(lat0, lon0), nearDuplicate)).size)
+    }
+
+    @Test
+    fun limite250KmAccepteExactEtRefuseReellementAuDela() {
+        // Un tracé dense dont la somme haversine dépasse la limite de quelques micro-mètres reste accepté.
+        val (denseLat, denseLon) = eastLine(OverpassQuery.MAX_ROUTE_M, step = 1.0)
+        OverpassQuery.plan(denseLat, denseLon)
+        val below = listOf(OsmPoint(lat0, lon0), east(OverpassQuery.MAX_ROUTE_M - 100.0))
+        OverpassQuery.buildAll(below)
+        val above = listOf(OsmPoint(lat0, lon0), east(OverpassQuery.MAX_ROUTE_M + 100.0))
+        assertTrue(OsmGeo.distanceM(above[0], above[1]) > OverpassQuery.MAX_ROUTE_M + OverpassQuery.EPSILON_M)
+        try {
+            OverpassQuery.buildAll(above)
+            fail("Un tracé réellement au-delà de la limite doit être refusé")
+        } catch (expected: OsmSurfacesException) {
+            assertEquals(OsmSurfacesException.Kind.TOO_LONG, expected.kind)
+        }
+    }
+
+    @Test
+    fun traceDenseDe250KmResteDansLePlafondDeRequetes() {
+        val (lat, lon) = eastLine(OverpassQuery.MAX_ROUTE_M, step = 1.0)
+        val queries = OverpassQuery.plan(lat, lon)
+        assertEquals(34, queries.size)
+        assertEquals(3_335, queries.sumOf { aroundPoints(it).size })
+        assertTrue(queries.all { aroundPoints(it).size <= OverpassQuery.POINTS_PER_REQUEST })
+    }
+
+    @Test
+    fun traceDe250KmEstAccepteAvecRequetesBornes() {
         val (lat200, lon200) = eastLine(200_000.0)
-        assertEquals(40, OverpassQuery.plan(lat200, lon200).size)
+        assertEquals(27, OverpassQuery.plan(lat200, lon200).size)
         val (lat, lon) = eastLine(OverpassQuery.MAX_ROUTE_M)
-        assertEquals(OverpassQuery.MAX_REQUESTS, OverpassQuery.plan(lat, lon).size)
+        val queries = OverpassQuery.plan(lat, lon)
+        assertEquals(34, queries.size)
+        assertTrue(queries.size <= OverpassQuery.MAX_REQUESTS)
+        assertEquals(40, OverpassQuery.MAX_REQUESTS)
         assertEquals(250_000.0, OverpassQuery.MAX_ROUTE_M, 0.0)
+        assertTrue(queries.all { aroundPoints(it).size <= OverpassQuery.POINTS_PER_REQUEST })
+        assertEquals(3_335, queries.sumOf { aroundPoints(it).size })
+        assertEquals(100, aroundPoints(queries.first()).size)
+        assertEquals(35, aroundPoints(queries.last()).size)
+        assertTrue(queries.maxOf { it.length } < 2_500)
     }
 
     @Test
@@ -135,7 +263,7 @@ class OsmSurfacesTest {
         val extendedLat = lat + lat0
         val extendedLon = lon + (lon.last() + metersToLon(100.0))
         var calls = 0
-        val service = OsmSurfaces(OverpassTransport { _, _ -> calls++; "" })
+        val service = OsmSurfaces(OverpassTransport { _, _ -> calls++; "" }, sleeper = { })
         try {
             service.fetch(extendedLat, extendedLon)
             fail("La limite doit être refusée")
@@ -148,10 +276,24 @@ class OsmSurfacesTest {
     }
 
     @Test
-    fun requeteRefuseUneBboxVideEtCoordonneesInvalides() {
+    fun buildAllRefuseAussiUnTraceTropLongAvantReseau() {
+        // La conversion de longitude du test est approximative : +100 m donne bien > 250 km en haversine.
+        val points = listOf(OsmPoint(lat0, lon0), east(OverpassQuery.MAX_ROUTE_M + 100.0))
+        assertTrue(OsmGeo.distanceM(points[0], points[1]) > OverpassQuery.MAX_ROUTE_M)
+        try {
+            OverpassQuery.buildAll(points)
+            fail("La limite doit aussi s'appliquer à buildAll")
+        } catch (expected: OsmSurfacesException) {
+            assertEquals(OsmSurfacesException.Kind.TOO_LONG, expected.kind)
+            assertTrue(expected.message!!.contains("250.0 km"))
+        }
+    }
+
+    @Test
+    fun requeteRefuseUneListeVideEtCoordonneesInvalides() {
         try {
             OverpassQuery.build(emptyList())
-            fail("Une bbox doit contenir au moins un point")
+            fail("Une requête doit contenir au moins un point")
         } catch (expected: IllegalArgumentException) {
             assertTrue(expected.message!!.contains("Au moins un point"))
         }
@@ -366,18 +508,20 @@ class OsmSurfacesTest {
     fun fetchSansCorrespondanceRetourneToutInconnuPourSauvegardeUlterieure() {
         val (lat, lon) = eastLine(100.0, step = 20.0)
         val service = OsmSurfaces(OverpassTransport { _, _ -> """{"elements":[]}""" },
-            endpoints = listOf("https://example.test/overpass"))
+            endpoints = listOf("https://example.test/overpass"), sleeper = { })
         val result = service.fetch(lat, lon)
         assertEquals(lat.size, result.size)
         assertTrue(result.all { it == SurfaceKind.UNKNOWN })
     }
 
     @Test
-    fun fetchVideNeFaitAucunAppel() {
+    fun fetchVideNeFaitAucunAppelNiPause() {
         var calls = 0
-        val service = OsmSurfaces(OverpassTransport { _, _ -> calls++; "" })
+        val pauses = ArrayList<Long>()
+        val service = OsmSurfaces(OverpassTransport { _, _ -> calls++; "" }, sleeper = { pauses += it })
         assertEquals(emptyList<SurfaceKind>(), service.fetch(doubleArrayOf(), doubleArrayOf()))
         assertEquals(0, calls)
+        assertEquals(emptyList<Long>(), pauses)
     }
 
     @Test
@@ -386,53 +530,209 @@ class OsmSurfacesTest {
         val service = OsmSurfaces(OverpassTransport { endpoint, _ ->
             calls += endpoint
             """{"elements":[]}"""
-        }, endpoints = listOf("https://first.test", "https://second.test"))
+        }, endpoints = listOf("https://first.test", "https://second.test"), sleeper = { })
         service.fetch(doubleArrayOf(lat0), doubleArrayOf(lon0))
         assertEquals(listOf("https://first.test"), calls)
     }
 
     @Test
-    fun secondEndpointSeulementApresEchecEtSansRetryInfini() {
-        val calls = ArrayList<String>()
-        val service = OsmSurfaces(OverpassTransport { endpoint, _ ->
-            calls += endpoint
-            if (calls.size == 1) return@OverpassTransport "JSON invalide"
-            wayJson(1, "residential", "asphalt", null, listOf(west(50.0), east(50.0)))
-        }, endpoints = listOf("https://first.test", "https://second.test"))
-        val result = service.fetch(doubleArrayOf(lat0), doubleArrayOf(lon0))
-        assertEquals(listOf(SurfaceKind.ASPHALT), result)
-        assertEquals(listOf("https://first.test", "https://second.test"), calls)
+    fun pauseInjecteeEntreLesAppelsEtJamaisAvantLePremier() {
+        val events = ArrayList<String>()
+        val (lat, lon) = eastLine(13_000.0)
+        val queryCount = OverpassQuery.plan(lat, lon).size
+        assertTrue(queryCount > 1)
+        val service = OsmSurfaces(OverpassTransport { _, _ ->
+            events += "appel"
+            """{"elements":[]}"""
+        }, endpoints = listOf("https://example.test"), sleeper = { events += "pause:$it" })
+        service.fetch(lat, lon)
+        val expected = ArrayList<String>()
+        repeat(queryCount) {
+            if (expected.isNotEmpty()) expected += "pause:${OsmSurfaces.REQUEST_PAUSE_MS}"
+            expected += "appel"
+        }
+        assertEquals(expected, events)
+        assertEquals(400L, OsmSurfaces.REQUEST_PAUSE_MS)
     }
 
     @Test
-    fun erreurReseauEstDistinguableEtNeRetournePasDeFauxSucces() {
-        var calls = 0
-        val service = OsmSurfaces(OverpassTransport { _, _ ->
-            calls++
-            throw OsmSurfacesException("réseau coupé")
-        }, endpoints = listOf("https://first.test", "https://second.test"))
+    fun secondEndpointSeulementApresEchecOrdinaireEtSansRetryInfini() {
+        val calls = ArrayList<String>()
+        val pauses = ArrayList<Long>()
+        val service = OsmSurfaces(OverpassTransport { endpoint, _ ->
+            calls += endpoint
+            if (calls.size == 1) throw OsmSurfacesException("réseau coupé",
+                kind = OsmSurfacesException.Kind.NETWORK)
+            wayJson(1, "residential", "asphalt", null, listOf(west(50.0), east(50.0)))
+        }, endpoints = listOf("https://first.test", "https://second.test", "https://third.test"),
+            sleeper = { pauses += it })
+        val result = service.fetch(doubleArrayOf(lat0), doubleArrayOf(lon0))
+        assertEquals(listOf(SurfaceKind.ASPHALT), result)
+        assertEquals(listOf("https://first.test", "https://second.test"), calls)
+        assertEquals(listOf(OsmSurfaces.REQUEST_PAUSE_MS), pauses)
+    }
+
+    @Test
+    fun erreurReseauOrdinaireEssaieLeSecondEndpointPuisEchoueSansTroisieme() {
+        val calls = ArrayList<String>()
+        val service = OsmSurfaces(OverpassTransport { endpoint, _ ->
+            calls += endpoint
+            throw OsmSurfacesException("réseau coupé", kind = OsmSurfacesException.Kind.NETWORK)
+        }, endpoints = listOf("https://first.test", "https://second.test", "https://third.test"), sleeper = { })
         try {
             service.fetch(doubleArrayOf(lat0), doubleArrayOf(lon0))
             fail("L'erreur doit être propagée")
         } catch (e: OsmSurfacesException) {
-            assertTrue(e.message!!.contains("indisponible"))
-            assertTrue(e.message!!.contains("réseau coupé"))
+            assertEquals(OsmSurfacesException.Kind.NETWORK, e.kind)
+            assertEquals("réseau coupé", e.message)
         }
-        assertEquals(2, calls)
+        assertEquals(listOf("https://first.test", "https://second.test"), calls)
+    }
+
+    @Test
+    fun anciennesErreursReseauEtHttpSontClassifieesSansMasquerUnBug() {
+        val legacyNetwork = OsmSurfacesException("réseau coupé")
+        val calls = ArrayList<String>()
+        val service = OsmSurfaces(OverpassTransport { endpoint, _ ->
+            calls += endpoint
+            if (calls.size == 1) throw legacyNetwork
+            """{"elements":[]}"""
+        }, endpoints = listOf("https://first.test", "https://second.test"), sleeper = { })
+        service.fetch(doubleArrayOf(lat0), doubleArrayOf(lon0))
+        assertEquals(listOf("https://first.test", "https://second.test"), calls)
+        assertEquals(OsmSurfaces.NETWORK_MESSAGE, OsmSurfaces.userMessage(legacyNetwork))
+
+        val legacy429 = OsmSurfacesException("HTTP 429 # 429 Too Many Requests")
+        assertEquals(OsmSurfaces.SATURATED_MESSAGE, OsmSurfaces.userMessage(legacy429))
+        var saturationCalls = 0
+        val saturated = OsmSurfaces(OverpassTransport { _, _ ->
+            saturationCalls++
+            throw legacy429
+        }, endpoints = listOf("https://first.test", "https://second.test"), sleeper = { })
+        try {
+            saturated.fetch(doubleArrayOf(lat0), doubleArrayOf(lon0))
+            fail("Le 429 historique doit arrêter le fetch")
+        } catch (expected: OsmSurfacesException) {
+            assertEquals(429, expected.statusCode)
+        }
+        assertEquals(1, saturationCalls)
+    }
+
+    @Test
+    fun IOExceptionDuTransportResteUneErreurReseauAvecFallbackUnique() {
+        val calls = ArrayList<String>()
+        val service = OsmSurfaces(OverpassTransport { endpoint, _ ->
+            calls += endpoint
+            if (calls.size == 1) throw java.io.IOException("connexion réinitialisée")
+            """{"elements":[]}"""
+        }, endpoints = listOf("https://first.test", "https://second.test"), sleeper = { })
+        assertEquals(1, service.fetch(doubleArrayOf(lat0), doubleArrayOf(lon0)).size)
+        assertEquals(listOf("https://first.test", "https://second.test"), calls)
+    }
+
+    @Test
+    fun IOExceptionCapacityDuTransportArreteSansFallback() {
+        var calls = 0
+        val service = OsmSurfaces(OverpassTransport { _, _ ->
+            calls++
+            throw java.io.IOException("This Overpass API server is currently at capacity")
+        }, endpoints = listOf("https://first.test", "https://second.test"), sleeper = { })
+        try {
+            service.fetch(doubleArrayOf(lat0), doubleArrayOf(lon0))
+            fail("La saturation doit être propagée")
+        } catch (expected: OsmSurfacesException) {
+            assertEquals(OsmSurfaces.SATURATED_MESSAGE, OsmSurfaces.userMessage(expected))
+        }
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun http429RestesRateLimitMemeSiLectureDuCorpsEchoueSansFallback() {
+        for (status in listOf(429, 503)) {
+            val connection = FakeHttpConnection(status, failErrorStream = true)
+            val transport = HttpOverpassTransport { connection }
+            val calls = ArrayList<String>()
+            val service = OsmSurfaces(OverpassTransport { endpoint, query ->
+                calls += endpoint
+                transport.post(endpoint, query)
+            }, endpoints = listOf("https://first.test", "https://second.test"), sleeper = { })
+            try {
+                service.fetch(doubleArrayOf(lat0), doubleArrayOf(lon0))
+                fail("La saturation doit être propagée")
+            } catch (expected: OsmSurfacesException) {
+                assertEquals(status, expected.statusCode)
+                assertEquals(OsmSurfacesException.Kind.RATE_LIMIT, expected.kind)
+                assertEquals(OsmSurfaces.SATURATED_MESSAGE, OsmSurfaces.userMessage(expected))
+            }
+            assertEquals(listOf("https://first.test"), calls)
+            assertTrue(connection.disconnected)
+        }
+    }
+
+    @Test
+    fun saturation429ArreteImmediatementSansSecondEndpointNiMorceauSuivant() {
+        val calls = ArrayList<String>()
+        val pauses = ArrayList<Long>()
+        val (lat, lon) = eastLine(25_000.0)
+        assertTrue(OverpassQuery.plan(lat, lon).size > 3) // Le 429 au 3e : aucun 4e appel ne suit.
+        val service = OsmSurfaces(OverpassTransport { endpoint, _ ->
+            calls += endpoint
+            if (calls.size <= 2) return@OverpassTransport """{"elements":[]}"""
+            throw OsmSurfacesException("HTTP 429", statusCode = 429,
+                kind = OsmSurfacesException.Kind.RATE_LIMIT, debugDetail = "Too Many Requests")
+        }, endpoints = listOf("https://first.test", "https://second.test"), sleeper = { pauses += it })
+        try {
+            service.fetch(lat, lon)
+            fail("La saturation doit être propagée")
+        } catch (e: OsmSurfacesException) {
+            assertEquals(429, e.statusCode)
+            assertEquals(OsmSurfaces.SATURATED_MESSAGE, OsmSurfaces.userMessage(e))
+        }
+        assertEquals(List(3) { "https://first.test" }, calls)
+        assertEquals(List(2) { OsmSurfaces.REQUEST_PAUSE_MS }, pauses)
+    }
+
+    @Test
+    fun saturation503EtMessageCapacityArretentAussiLeFetch() {
+        for (error in listOf(
+            OsmSurfacesException("HTTP 503", statusCode = 503, kind = OsmSurfacesException.Kind.HTTP),
+            OsmSurfacesException("erreur", kind = OsmSurfacesException.Kind.RESPONSE,
+                debugDetail = "This Overpass API server is currently at capacity"),
+            OsmSurfacesException("erreur", kind = OsmSurfacesException.Kind.RESPONSE,
+                debugDetail = "rate limit reached"),
+            OsmSurfacesException("erreur", kind = OsmSurfacesException.Kind.RESPONSE,
+                debugDetail = "queue is full"),
+            OsmSurfacesException("erreur", java.io.IOException("server at capacity"),
+                kind = OsmSurfacesException.Kind.NETWORK),
+        )) {
+            var calls = 0
+            val service = OsmSurfaces(OverpassTransport { _, _ ->
+                calls++
+                throw error
+            }, endpoints = listOf("https://first.test", "https://second.test"), sleeper = { })
+            try {
+                service.fetch(doubleArrayOf(lat0), doubleArrayOf(lon0))
+                fail("La saturation doit être propagée")
+            } catch (expected: OsmSurfacesException) {
+                assertEquals(OsmSurfaces.SATURATED_MESSAGE, OsmSurfaces.userMessage(expected))
+            }
+            assertEquals(1, calls)
+        }
     }
 
     @Test
     fun waysIdentiquesEntreMorceauxSontDedupliquesParIdentifiant() {
-        val (lat, lon) = eastLine(OverpassQuery.MAX_CHUNK_M * 2)
+        val (lat, lon) = eastLine(13_000.0)
+        val queryCount = OverpassQuery.plan(lat, lon).size
+        assertTrue(queryCount > 1)
         var calls = 0
         val service = OsmSurfaces(OverpassTransport { _, _ ->
             calls++
             val kind = if (calls == 1) "asphalt" else "gravel"
-            wayJson(7, "residential", kind, null,
-                listOf(OsmPoint(lat0, lon0), east(OverpassQuery.MAX_CHUNK_M * 2)))
-        }, endpoints = listOf("https://example.test"))
+            wayJson(7, "residential", kind, null, listOf(OsmPoint(lat0, lon0), east(13_000.0)))
+        }, endpoints = listOf("https://example.test"), sleeper = { })
         val result = service.fetch(lat, lon)
-        assertEquals(2, calls)
+        assertEquals(queryCount, calls)
         assertEquals(lat.size, result.size)
         assertTrue(result.all { it == SurfaceKind.ASPHALT })
     }
@@ -443,7 +743,7 @@ class OsmSurfacesTest {
         val service = OsmSurfaces(OverpassTransport { _, query ->
             queries += query
             """{"elements":[]}"""
-        }, endpoints = listOf("https://example.test"))
+        }, endpoints = listOf("https://example.test"), sleeper = { })
         service.fetch(doubleArrayOf(lat0, lat0), doubleArrayOf(lon0, lon0 + 0.0001))
         assertEquals(1, queries.size)
         val query = queries.single()
@@ -451,16 +751,137 @@ class OsmSurfacesTest {
         assertFalse(query.contains("Strava"))
         assertFalse(query.contains("Komoot"))
         assertFalse(query.contains("<trkpt"))
-        assertTrue(Regex("[-0-9.]+,[-0-9.]+").containsMatchIn(query))
+        assertTrue(Regex("around:40,[-0-9.]+,[-0-9.]+").containsMatchIn(query))
+    }
+
+    @Test
+    fun messagesFrancaisCourtsPourSaturationTimeoutEtAutreErreur() {
+        val saturated = OsmSurfacesException("HTTP 429", statusCode = 429,
+            kind = OsmSurfacesException.Kind.RATE_LIMIT, debugDetail = "<html>Too Many Requests</html>")
+        assertEquals(OsmSurfaces.SATURATED_MESSAGE, OsmSurfaces.userMessage(saturated))
+        val timeout = OsmSurfacesException("Erreur réseau Overpass.",
+            java.net.SocketTimeoutException("timeout"), kind = OsmSurfacesException.Kind.NETWORK)
+        assertEquals(OsmSurfaces.NETWORK_MESSAGE, OsmSurfaces.userMessage(timeout))
+        assertEquals(OsmSurfaces.NETWORK_MESSAGE,
+            OsmSurfaces.userMessage(java.net.SocketTimeoutException("timeout")))
+        val other = OsmSurfacesException("HTTP 500", statusCode = 500,
+            kind = OsmSurfacesException.Kind.HTTP, debugDetail = "https://secret.test <html>English dump</html>")
+        val generic = OsmSurfaces.userMessage(other)
+        assertEquals(OsmSurfaces.GENERIC_MESSAGE, generic)
+        for (message in listOf(OsmSurfaces.userMessage(saturated), OsmSurfaces.userMessage(timeout), generic)) {
+            assertTrue(message.length < 120)
+            assertFalse(message.contains("http", ignoreCase = true))
+            assertFalse(message.contains("<html"))
+            assertFalse(message.contains("Overpass"))
+            assertFalse(message.contains("HTTP"))
+        }
+    }
+
+    @Test
+    fun remarqueCapacityDuServeurDevientLeMessageCourtSansDump() {
+        val error = try {
+            OsmSurfaces.parseWays("""{"remark":"This Overpass API server is currently at capacity... ## What to","elements":[]}""")
+            fail("La remarque doit être refusée")
+            null
+        } catch (expected: OsmSurfacesException) {
+            expected
+        }!!
+        assertEquals(OsmSurfacesException.Kind.RATE_LIMIT, error.kind)
+        assertEquals(OsmSurfaces.SATURATED_MESSAGE, OsmSurfaces.userMessage(error))
+        assertFalse(error.message!!.contains("capacity"))
+        assertTrue(error.debugDetail!!.contains("capacity"))
+    }
+
+    @Test
+    fun corpsHtmlCapacityHorsJsonEstAussiReconnuCommeSaturation() {
+        val html = "<html><body>This Overpass API server is currently at capacity... ## What to</body></html>"
+        val error = try {
+            OsmSurfaces.parseWays(html)
+            fail("Le HTML doit être refusé")
+            null
+        } catch (expected: OsmSurfacesException) {
+            expected
+        }!!
+        assertEquals(OsmSurfacesException.Kind.RATE_LIMIT, error.kind)
+        assertEquals(OsmSurfaces.SATURATED_MESSAGE, OsmSurfaces.userMessage(error))
+        assertFalse(error.message!!.contains("<html"))
+        assertTrue(error.debugDetail!!.contains("capacity"))
+    }
+
+    @Test
+    fun messageDeLaCaptureEstRemplaceParLeTexteCourtFrancais() {
+        val capture = "Revêtement indisponible : Overpass indisponible après 2 endpoint(s) : " +
+            "https://overpass-api.de/api/interpreter : HTTP 429 # 429 Too Many Requests " +
+            "This Overpass API server is currently at capacity... ## What to"
+        val error = OsmSurfacesException(capture, statusCode = 429,
+            kind = OsmSurfacesException.Kind.RATE_LIMIT, debugDetail = capture)
+        val message = OsmSurfaces.userMessage(error)
+        assertEquals("OpenStreetMap est saturé pour le moment. Réessaie dans quelques minutes.", message)
+        assertFalse(message.contains("endpoint"))
+        assertFalse(message.contains("429"))
+        assertFalse(message.contains("capacity"))
+        assertFalse(message.contains("What to"))
+        assertFalse(message.contains("https://"))
+    }
+
+    @Test
+    fun messageTropLongResteClairEtErreurProgrammationNestPasMasquee() {
+        val tooLong = OsmSurfacesException("Itinéraire trop long : maximum 250.0 km.",
+            kind = OsmSurfacesException.Kind.TOO_LONG)
+        assertEquals(tooLong.message, OsmSurfaces.userMessage(tooLong))
+        val local = OsmSurfacesException("sauvegarde locale impossible",
+            kind = OsmSurfacesException.Kind.LOCAL)
+        assertEquals(local.message, OsmSurfaces.userMessage(local))
+        val generic = OsmSurfacesException("erreur technique inattendue",
+            kind = OsmSurfacesException.Kind.RESPONSE)
+        assertEquals(OsmSurfaces.GENERIC_MESSAGE, OsmSurfaces.userMessage(generic))
+        val bug = IllegalStateException("index invalide")
+        try {
+            OsmSurfaces.userMessage(bug)
+            fail("Une erreur de programmation doit être relancée")
+        } catch (expected: IllegalStateException) {
+            assertEquals(bug, expected)
+        }
+        val untyped = OsmSurfacesException("bug interne")
+        try {
+            OsmSurfaces.userMessage(untyped)
+            fail("Une erreur Overpass non classée ne doit pas être masquée")
+        } catch (expected: OsmSurfacesException) {
+            assertEquals(untyped, expected)
+        }
+    }
+
+    /** Connexion HTTP factice : aucune socket n'est ouverte par les tests. */
+    private class FakeHttpConnection(
+        private val status: Int,
+        private val failErrorStream: Boolean,
+    ) : HttpURLConnection(URL("https://example.test")) {
+        var disconnected = false
+        private val output = ByteArrayOutputStream()
+
+        override fun getResponseCode(): Int = status
+        override fun getOutputStream(): ByteArrayOutputStream = output
+        override fun getErrorStream(): InputStream {
+            if (failErrorStream) throw IOException("lecture du debug impossible")
+            return ByteArrayInputStream(ByteArray(0))
+        }
+        override fun getInputStream(): InputStream = ByteArrayInputStream("""{"elements":[]}""".toByteArray())
+        override fun disconnect() { disconnected = true }
+        override fun usingProxy(): Boolean = false
+        override fun connect() = Unit
     }
 
     private fun normalizeTestLongitude(lon: Double): Double =
         ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
 
-    /** Quadruplet sud, ouest, nord, est d'une requête bbox. */
-    private fun bbox(query: String): List<Double> =
-        Regex("\\((-?[0-9.]+),(-?[0-9.]+),(-?[0-9.]+),(-?[0-9.]+)\\)")
-            .find(query)!!.groupValues.drop(1).map { it.toDouble() }
+    /** Points lat/lon dans le groupe `around:40,...` d'une requête. */
+    private fun aroundPoints(query: String): List<OsmPoint> {
+        val coordinates = Regex("around:40,([^)]+)\\)\\[\\\"highway\\\"\\]")
+            .find(query)!!.groupValues[1]
+        val values = coordinates.split(",").map { it.toDouble() }
+        assertEquals(0, values.size % 2)
+        return values.chunked(2).map { OsmPoint(it[0], it[1]) }
+    }
 
     private fun matchSingle(point: OsmPoint, ways: List<OsmWay>): SurfaceKind =
         OsmSurfaceMatcher.match(doubleArrayOf(point.lat), doubleArrayOf(point.lon), ways).single()

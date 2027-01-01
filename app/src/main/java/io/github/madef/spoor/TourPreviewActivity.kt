@@ -274,7 +274,7 @@ class TourPreviewActivity : Activity() {
             }
             result.onFailure {
                 mode = TrackMode.SLOPE
-                surfaceError = (it.message ?: "erreur réseau").take(240)
+                surfaceError = OsmSurfaces.userMessage(it)
                 applyMode()
             }
         }

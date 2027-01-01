@@ -528,6 +528,12 @@ class RouteActivity : Activity() {
             if (destroyed || isDestroyed || request.id != surfaceRequest) return@post
             if (track !== request.track) return@post
             surfaceLoading = false
+            fetched.onFailure {
+                mode = TrackMode.SLOPE
+                surfaceError = OsmSurfaces.userMessage(it)
+                renderRoute()
+                return@post
+            }
             // Un Komoot apparu pendant le fetch reste prioritaire, y compris dans le fichier local.
             if (fetched.isSuccess && request.track.has(TrackMode.SURFACE) &&
                 SurfaceProviders.normalize(request.track.surfaceProvider) == SurfaceProviders.KOMOOT) {
@@ -538,31 +544,36 @@ class RouteActivity : Activity() {
             }
             val saved = runCatching {
                 val values = fetched.getOrThrow()
-                if (values.size != request.lat.size) throw OsmSurfacesException("Nombre de revêtements incompatible avec le tracé.")
+                if (values.size != request.lat.size) throw OsmSurfacesException(
+                    "Nombre de revêtements incompatible avec le tracé.", kind = OsmSurfacesException.Kind.LOCAL)
                 // Le routeId a pu être réimporté dans une autre activité pendant le fetch.
                 val before = routeStore.load(routeId)
                 if (!SurfaceSources.canSaveFetched(request.lat, request.lon, request.fingerprint,
                         before?.coordinates, before?.gpxFingerprint, before?.surfaceProvider,
                         request.track.surfaceProvider)) {
-                    throw OsmSurfacesException("itinéraire remplacé pendant le chargement ; rechargez-le avant de réessayer.")
+                    throw OsmSurfacesException("itinéraire remplacé pendant le chargement ; rechargez-le avant de réessayer.",
+                        kind = OsmSurfacesException.Kind.LOCAL)
                 }
                 val ok = routeStore.saveSurfaces(routeId, values, SurfaceProviders.OPEN_STREET_MAP,
                     expectedFingerprint = request.fingerprint)
                 if (!ok) throw OsmSurfacesException(
-                    "itinéraire remplacé ou sauvegarde locale impossible ; rechargez-le avant de réessayer.")
+                    "itinéraire remplacé ou sauvegarde locale impossible ; rechargez-le avant de réessayer.",
+                    kind = OsmSurfacesException.Kind.LOCAL)
                 // Revérifier la génération et les coordonnées effectivement relues après l'écriture.
                 val refreshed = routeStore.load(routeId)
                 if (!SurfaceSources.canSaveFetched(request.lat, request.lon, request.fingerprint,
                         refreshed?.coordinates, refreshed?.gpxFingerprint, refreshed?.surfaceProvider,
                         request.track.surfaceProvider)) {
-                    throw OsmSurfacesException("itinéraire remplacé pendant la sauvegarde ; rechargez-le avant de réessayer.")
+                    throw OsmSurfacesException("itinéraire remplacé pendant la sauvegarde ; rechargez-le avant de réessayer.",
+                        kind = OsmSurfacesException.Kind.LOCAL)
                 }
                 // saveSurfaces convertit l'inverse vers le sens GPX ; load le reconvertit une fois.
                 // Sur un aller-retour, seule la valeur initiale sans intervalle peut changer.
                 val reloaded = refreshed!!.surfaces
                 val sameColors = reloaded.size == values.size &&
                     (reloaded == values || reloaded.drop(1) == values.drop(1))
-                if (!sameColors) throw OsmSurfacesException("revêtements relus différents de la sauvegarde.")
+                if (!sameColors) throw OsmSurfacesException("revêtements relus différents de la sauvegarde.",
+                    kind = OsmSurfacesException.Kind.LOCAL)
                 refreshed to reloaded
             }
             saved.onSuccess { (refreshed, values) ->
@@ -577,7 +588,8 @@ class RouteActivity : Activity() {
             }
             saved.onFailure {
                 mode = TrackMode.SLOPE
-                surfaceError = (it.message ?: "erreur réseau").take(240)
+                // Le fetch a déjà été traité plus haut : ici, conserver l'erreur locale précise.
+                surfaceError = OsmSurfaces.userMessage(it)
                 renderRoute()
             }
         }

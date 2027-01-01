@@ -1,10 +1,14 @@
 package io.github.madef.spoor
 
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
+import java.net.UnknownHostException
+import java.util.ArrayDeque
 import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.ceil
@@ -22,8 +26,21 @@ data class OsmPoint(val lat: Double, val lon: Double)
 /** Way OpenStreetMap et revêtement déduit de ses tags, dans le sens de sa géométrie. */
 data class OsmWay(val id: Long, val kind: SurfaceKind, val points: List<OsmPoint>)
 
-/** Échec réseau, HTTP ou JSON : l'appelant ne doit alors rien sauvegarder. */
-class OsmSurfacesException(message: String, cause: Throwable? = null) : Exception(message, cause)
+/**
+ * Échec réseau, HTTP ou JSON : l'appelant ne doit alors rien sauvegarder.
+ * [statusCode] conserve le statut HTTP pour le diagnostic interne et le choix du message utilisateur.
+ * [Kind] distingue les erreurs attendues des défauts de programmation. [OsmSurfaces.userMessage]
+ * ne masque pas les exceptions hors de ce type ni les erreurs `OTHER` non identifiées.
+ */
+class OsmSurfacesException(
+    message: String,
+    cause: Throwable? = null,
+    val statusCode: Int? = null,
+    val kind: Kind = Kind.OTHER,
+    val debugDetail: String? = null,
+) : Exception(message, cause) {
+    enum class Kind { NETWORK, HTTP, RATE_LIMIT, TOO_LONG, RESPONSE, INPUT, LOCAL, OTHER }
+}
 
 /** Transport injectable pour les tests ; aucune requête réelle n'est faite par la suite unitaire. */
 fun interface OverpassTransport {
@@ -66,146 +83,165 @@ object OsmGeo {
 }
 
 /**
- * Requêtes Overpass bornées par bounding boxes le long du tracé. Chaque tronçon mesure au plus
- * [MAX_CHUNK_M] mètres et sa bbox ajoute [BBOX_MARGIN_M] mètres autour de tous ses points, ce qui
- * couvre aussi la tolérance du matcher. [MAX_REQUESTS] bbox au maximum donnent une limite exacte
- * de [MAX_ROUTE_M] mètres (250 km) si aucun tronçon ne franchit l'antiméridien ; chaque partie de
- * bbox franchissant ce méridien compte dans le plafond et peut donc réduire la distance acceptée.
- * 200 km nécessitent au plus 40 requêtes hors antiméridien. Une bbox regroupe les ways au lieu de
- * multiplier les cercles ; la réponse reste limitée à 8 MiB par requête. Le second
- * endpoint n'est contacté qu'après un échec, sans retry supplémentaire.
+ * Requêtes Overpass `around` ciblées sur un couloir continu de [RADIUS_M] mètres le long du tracé,
+ * et non sur de larges bounding boxes. Les sommets GPX sont d'abord simplifiés par Douglas–Peucker
+ * avec une tolérance de [SIMPLIFY_TOLERANCE_M] = 2 m : les virages significatifs sont conservés,
+ * tandis qu'un GPX dense ne fait pas exploser le nombre de points. Chaque segment simplifié est ensuite
+ * interpolé avec des centres distants de [SAMPLE_STEP_M] = 75 m au maximum.
+ *
+ * Chaque segment simplifié reçoit ses deux extrémités et des centres distants de [SAMPLE_STEP_M] au
+ * maximum, epsilon compris. Un point du tracé original est donc à au plus 2 m du tracé simplifié et à
+ * au plus 37,51 m d'un centre : avec [EPSILON_M] = 0,01 m, la borne totale reste sous le rayon de 40 m.
+ * Les cercles couvrent ainsi continûment le couloir, y compris dans les virages conservés. Le rayon
+ * correspond aussi à la tolérance de 30 m du matcher plus 10 m de marge.
+ *
+ * Constantes exactes : rayon [RADIUS_M] = 40 m ; pas [SAMPLE_STEP_M] = 75 m ; simplification
+ * [SIMPLIFY_TOLERANCE_M] = 2 m ; epsilon [EPSILON_M] = 0,01 m ; au plus [POINTS_PER_REQUEST] = 100
+ * points par requête ; au plus [MAX_REQUESTS] = 40 requêtes ; distance limitée à [MAX_ROUTE_M] =
+ * 250 000 m. Un tracé droit de 250 km produit 3 335 points et 34 requêtes. Un GPX dense est simplifié
+ * avant interpolation ; le plafond reste une protection contre les tracés exceptionnellement sinueux.
+ * L'antiméridien ne multiplie pas les requêtes car chaque longitude est normalisée dans [-180, 180].
+ * La réponse reste limitée à 8 MiB par requête.
  */
 object OverpassQuery {
-    const val MAX_CHUNK_M = 5_000.0
-    const val BBOX_MARGIN_M = 40.0
-    const val MAX_REQUESTS = 50
-    const val MAX_ROUTE_M = MAX_CHUNK_M * MAX_REQUESTS
+    const val RADIUS_M = 40
+    const val SAMPLE_STEP_M = 75.0
+    const val SIMPLIFY_TOLERANCE_M = 2.0
+    const val EPSILON_M = 0.01
+    const val POINTS_PER_REQUEST = 100
+    const val MAX_REQUESTS = 40
+    const val MAX_ROUTE_M = 250_000.0
     private const val TIMEOUT_S = 60
-    private const val EARTH_RADIUS_M = 6_371_000.0
 
-    /** Bbox simple, conservée pour les appelants ; [buildAll] gère aussi l'antiméridien. */
+    /** Une requête pour un tracé court ; utiliser [buildAll] pour un tracé plus long. */
     fun build(points: List<OsmPoint>): String = buildAll(points).single()
 
     /**
-     * Une ou deux requêtes locales par tronçon. Les longitudes sont projetées sur un axe continu
-     * autour du premier point : traverser 180° ne produit donc jamais une bbox quasi mondiale.
-     * Une zone à cheval sur l'antiméridien est divisée en deux bbox bornées à ±180°, comptées
-     * séparément dans [MAX_REQUESTS]. Aucun nom, source ou contenu GPX n'est transmis.
+     * Simplifie, échantillonne puis regroupe les points par [POINTS_PER_REQUEST]. Aucun nom, source ou
+     * contenu GPX n'est transmis : seules des coordonnées et le filtre `highway` apparaissent.
      */
     fun buildAll(points: List<OsmPoint>): List<String> {
         require(points.isNotEmpty()) { "Au moins un point est nécessaire" }
         require(points.all { OsmGeo.valid(it) }) { "Coordonnée géographique invalide" }
-        val minLat = points.minOf { it.lat }
-        val maxLat = points.maxOf { it.lat }
-        val originLon = normalizeLongitude(points.first().lon)
-        val continuous = points.map { point ->
-            val delta = ((point.lon - originLon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
-            originLon + delta
+        var total = 0.0
+        for (i in 1 until points.size) {
+            total += OsmGeo.distanceM(points[i - 1], points[i])
+            // L'epsilon évite de refuser un tracé de exactement 250 km à cause du cumul haversine.
+            if (total > MAX_ROUTE_M + EPSILON_M) throw limitError()
         }
-        val minLon = continuous.min()
-        val maxLon = continuous.max()
-        val latMargin = Math.toDegrees(BBOX_MARGIN_M / EARTH_RADIUS_M)
-        // La marge en longitude est calculée à la latitude la plus élevée de la bbox : conservative.
-        val marginLat = maxOf(kotlin.math.abs(minLat), kotlin.math.abs(maxLat)).coerceAtMost(89.999999)
-        val lonMargin = Math.toDegrees(BBOX_MARGIN_M /
-            (EARTH_RADIUS_M * cos(Math.toRadians(marginLat))))
-        val south = (minLat - latMargin).coerceAtLeast(-90.0)
-        val north = (maxLat + latMargin).coerceAtMost(90.0)
-        val west = minLon - lonMargin
-        val east = maxLon + lonMargin
-        val zones = if (west >= -180.0 && east <= 180.0) {
-            listOf(west to east)
-        } else {
-            require(east - west < 360.0) { "Bounding box trop large pour être découpée localement" }
-            // Intersection de [west,east] avec les deux périodes canoniques voisines. La largeur
-            // étant inférieure à 360°, une zone ne peut produire que deux requêtes locales.
-            val firstPeriod = Math.floor((west + 180.0) / 360.0).toInt()
-            val lastPeriod = Math.floor((east + 180.0) / 360.0).toInt()
-            require(lastPeriod - firstPeriod <= 1) { "Bounding box trop large pour être découpée localement" }
-            (firstPeriod..lastPeriod).mapNotNull { period ->
-                val periodWest = -180.0 + period * 360.0
-                val periodEast = periodWest + 360.0
-                val a = max(west, periodWest)
-                val b = min(east, periodEast)
-                if (b <= a) return@mapNotNull null
-                val shift = period * 360.0
-                // Dans le repère canonique, chaque intersection est déjà bornée à ±180°.
-                (a - shift) to (b - shift)
+        val queries = sample(points).chunked(POINTS_PER_REQUEST).map { chunk -> format(chunk) }
+        if (queries.size > MAX_REQUESTS) throw limitError()
+        return queries
+    }
+
+    /**
+     * Simplifie la polyligne sans perdre un virage de plus de [SIMPLIFY_TOLERANCE_M], puis interpole
+     * chaque segment avec ses extrémités et des parts de [SAMPLE_STEP_M] au maximum. Les points à moins
+     * de [EPSILON_M] sont dédupliqués sans déplacer les centres ; les extrémités et les virages conservés
+     * restent couverts à epsilon près.
+     */
+    fun sample(points: List<OsmPoint>): List<OsmPoint> {
+        require(points.isNotEmpty()) { "Au moins un point est nécessaire" }
+        require(points.all { OsmGeo.valid(it) }) { "Coordonnée géographique invalide" }
+        if (points.size == 1) return listOf(points.first())
+        val simplified = simplify(points)
+        val sampled = arrayListOf<OsmPoint>()
+        fun add(point: OsmPoint) {
+            // Ne jamais déplacer un centre déjà émis : cela pourrait créer un intervalle trop long.
+            if (sampled.isEmpty() || OsmGeo.distanceM(sampled.last(), point) > EPSILON_M) {
+                sampled += point
             }
         }
-        return zones.map { (zoneWest, zoneEast) ->
-            require(zoneWest <= zoneEast) { "Bounding box longitude invalide" }
-            String.format(Locale.US,
-                "[out:json][timeout:%d];way[\"highway\"](%.6f,%.6f,%.6f,%.6f);out tags geom;\n",
-                TIMEOUT_S, south, zoneWest, north, zoneEast)
+        add(simplified.first())
+        for (i in 1 until simplified.size) {
+            val a = simplified[i - 1]
+            val b = simplified[i]
+            val length = OsmGeo.distanceM(a, b)
+            if (length <= EPSILON_M) {
+                add(b)
+                continue
+            }
+            // L'epsilon absorbe les erreurs haversine sans produire un intervalle de 75 m + epsilon
+            // suivi d'un second point presque identique à l'extrémité.
+            val pieces = ceil((length - EPSILON_M) / SAMPLE_STEP_M).toInt().coerceAtLeast(1)
+            for (piece in 1..pieces) {
+                add(OsmGeo.interpolate(a, b, piece.toDouble() / pieces))
+            }
+            add(b)
         }
+        return sampled
+    }
+
+    /** Douglas–Peucker itératif : les sommets qui dévient de plus de 2 m sont toujours conservés. */
+    private fun simplify(points: List<OsmPoint>): List<OsmPoint> {
+        if (points.size <= 2) return points
+        val keep = BooleanArray(points.size)
+        keep[0] = true
+        keep[points.lastIndex] = true
+        val stack = ArrayDeque<IntRange>()
+        stack.addLast(0..points.lastIndex)
+        while (stack.isNotEmpty()) {
+            val range = stack.removeLast()
+            val first = range.first
+            val last = range.last
+            if (last <= first + 1) continue
+            val a = points[first]
+            val b = points[last]
+            var farthest = -1
+            var maxDistance = SIMPLIFY_TOLERANCE_M + EPSILON_M
+            for (i in first + 1 until last) {
+                val distance = OsmSurfaceMatcher.distanceToSegmentM(points[i], a, b)
+                if (distance > maxDistance) {
+                    maxDistance = distance
+                    farthest = i
+                }
+            }
+            if (farthest >= 0) {
+                keep[farthest] = true
+                stack.addLast(first..farthest)
+                stack.addLast(farthest..last)
+            }
+        }
+        return points.filterIndexed { index, _ -> keep[index] }
+    }
+
+    private fun format(points: List<OsmPoint>): String {
+        val coordinates = points.joinToString(",") { point ->
+            String.format(Locale.US, "%.6f,%.6f", point.lat, normalizeLongitude(point.lon))
+        }
+        return String.format(Locale.US, "[out:json][timeout:%d];way(around:%d,%s)[\"highway\"];out tags geom;\n",
+            TIMEOUT_S, RADIUS_M, coordinates)
     }
 
     private fun normalizeLongitude(lon: Double): Double {
         val normalized = ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
-        // Conserver le représentant +180 pour un point isolé sur le méridien : sa marge doit
-        // produire deux petites zones de part et d'autre, et non une zone de [-180,180].
+        // +180 et -180 désignent le même méridien ; conserver le signe d'origine pour les tests et
+        // les journaux ne change pas la zone `around`, qui reste locale dans les deux cas.
         return if (normalized == -180.0 && lon > 0.0) 180.0 else normalized
     }
 
-    /**
-     * Découpe la longueur géographique, y compris les longs intervalles entre deux points GPX.
-     * Les tronçons consécutifs partagent leur point de jonction : leurs bbox avec marge se
-     * chevauchent donc et ne laissent aucun trou dans le couloir du tracé.
-     */
+    /** Plan borné pour tout le tracé ; la limite de distance est vérifiée avant tout appel réseau. */
     fun plan(lat: DoubleArray, lon: DoubleArray): List<String> {
         validate(lat, lon)
         if (lat.isEmpty()) return emptyList()
-        var total = 0.0
-        for (i in 1 until lat.size) {
-            total += OsmGeo.distanceM(OsmPoint(lat[i - 1], lon[i - 1]), OsmPoint(lat[i], lon[i]))
-            if (total > MAX_ROUTE_M) throw limitError()
-        }
-        val queries = ArrayList<String>()
-        var chunk = arrayListOf(OsmPoint(lat[0], lon[0]))
-        var chunkLength = 0.0
-        fun emit() {
-            queries += buildAll(chunk)
-            if (queries.size > MAX_REQUESTS) throw limitError()
-        }
-        for (i in 1 until lat.size) {
-            val a = OsmPoint(lat[i - 1], lon[i - 1])
-            val b = OsmPoint(lat[i], lon[i])
-            val length = OsmGeo.distanceM(a, b)
-            if (length == 0.0) continue
-            var consumed = 0.0
-            while (consumed < length) {
-                val step = min(MAX_CHUNK_M - chunkLength, length - consumed)
-                val end = OsmGeo.interpolate(a, b, (consumed + step) / length)
-                if (chunk.lastOrNull() != end) chunk += end
-                chunkLength += step
-                consumed += step
-                if (chunkLength >= MAX_CHUNK_M) {
-                    emit()
-                    chunk = arrayListOf(end)
-                    chunkLength = 0.0
-                }
-            }
-        }
-        // Un point unique ou un tracé de doublons reste couvert par une petite bbox. Le suivi de
-        // chunkLength est indispensable : un dernier tronçon peut ne contenir que son point de
-        // jonction après interpolation, tout en représentant une distance géographique non nulle.
-        if (queries.isEmpty() || chunkLength > 0.0) emit()
-        return queries
+        return buildAll(List(lat.size) { i -> OsmPoint(lat[i], lon[i]) })
     }
 
     private fun validate(lat: DoubleArray, lon: DoubleArray) {
-        if (lat.size != lon.size) throw OsmSurfacesException("Latitude et longitude doivent avoir la même taille.")
+        if (lat.size != lon.size) throw OsmSurfacesException("Latitude et longitude doivent avoir la même taille.",
+            kind = OsmSurfacesException.Kind.INPUT)
         for (i in lat.indices) {
             if (!OsmGeo.valid(OsmPoint(lat[i], lon[i]))) {
-                throw OsmSurfacesException("Coordonnée géographique invalide au point $i.")
+                throw OsmSurfacesException("Coordonnée géographique invalide au point $i.",
+                    kind = OsmSurfacesException.Kind.INPUT)
             }
         }
     }
 
     private fun limitError() = OsmSurfacesException(String.format(Locale.US,
-        "Itinéraire trop long pour Overpass : maximum %.1f km (%d bounding boxes de %.1f km), pour ménager le service public.",
-        MAX_ROUTE_M / 1000.0, MAX_REQUESTS, MAX_CHUNK_M / 1000.0))
+        "Itinéraire trop long pour Overpass : maximum %.1f km (%d requêtes de %d points espacés de %.1f m au maximum), pour ménager le service public.",
+        MAX_ROUTE_M / 1000.0, MAX_REQUESTS, POINTS_PER_REQUEST, SAMPLE_STEP_M),
+        kind = OsmSurfacesException.Kind.TOO_LONG)
 }
 
 /**
@@ -400,59 +436,164 @@ object OsmSurfaceMatcher {
  * succès sans correspondance. Toute erreur réseau/HTTP/JSON lève [OsmSurfacesException] : ne rien
  * sauvegarder dans ce cas. Ce service n'écrit aucun fichier ; après succès seulement, l'UI appelle
  * Routes.saveSurfaces(id, valeurs, SurfaceProviders.OPEN_STREET_MAP), y compris pour tout UNKNOWN.
+ * Les appels sont espacés de [REQUEST_PAUSE_MS] millisecondes et toute saturation arrête immédiatement
+ * le fetch, sans second endpoint ni morceau suivant.
  */
 class OsmSurfaces(
     private val transport: OverpassTransport = HttpOverpassTransport(),
     private val endpoints: List<String> = DEFAULT_ENDPOINTS,
+    private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
 ) {
     fun fetch(lat: DoubleArray, lon: DoubleArray): List<SurfaceKind> {
+        require(endpoints.isNotEmpty()) { "Aucun endpoint Overpass configuré" }
         val queries = OverpassQuery.plan(lat, lon)
         if (queries.isEmpty()) return emptyList()
         val ways = LinkedHashMap<Long, OsmWay>()
+        var calls = 0
         for (query in queries) {
-            for (way in fetchWays(query)) ways.putIfAbsent(way.id, way)
+            var lastError: OsmSurfacesException? = null
+            for (endpoint in endpoints.take(MAX_ENDPOINT_ATTEMPTS)) {
+                if (calls > 0) sleeper(REQUEST_PAUSE_MS)
+                calls++
+                try {
+                    val response = transport.post(endpoint, query)
+                    for (way in parseWays(response)) ways.putIfAbsent(way.id, way)
+                    lastError = null
+                    break
+                } catch (e: OsmSurfacesException) {
+                    val error = classifyExpected(e) ?: throw e
+                    lastError = error
+                    if (isSaturation(error)) throw error
+                } catch (e: IOException) {
+                    // Un transport injectable peut laisser passer l'exception Java d'origine.
+                    val error = OsmSurfacesException("Erreur réseau Overpass.", e,
+                        kind = OsmSurfacesException.Kind.NETWORK, debugDetail = e.message)
+                    lastError = error
+                    if (isSaturation(error)) throw error
+                }
+            }
+            if (lastError != null) throw lastError
         }
         return OsmSurfaceMatcher.match(lat, lon, ways.values.toList())
     }
 
-    /** Le second endpoint ne sert qu'après un échec réseau, HTTP ou JSON du premier. */
-    private fun fetchWays(query: String): List<OsmWay> {
-        require(endpoints.isNotEmpty()) { "Aucun endpoint Overpass configuré" }
-        val errors = ArrayList<String>()
-        for (endpoint in endpoints) {
-            try {
-                return parseWays(transport.post(endpoint, query))
-            } catch (e: Exception) {
-                errors += "$endpoint : ${e.message ?: e.javaClass.simpleName}"
-            }
-        }
-        throw OsmSurfacesException("Overpass indisponible après ${endpoints.size} endpoint(s) : " +
-            errors.joinToString(" ; "))
-    }
-
     companion object {
         const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+        const val REQUEST_PAUSE_MS = 400L
+        const val MAX_ENDPOINT_ATTEMPTS = 2
+        private const val MAX_ERROR_PREVIEW_CHARS = 1000
+        const val SATURATED_MESSAGE = "OpenStreetMap est saturé pour le moment. Réessaie dans quelques minutes."
+        const val NETWORK_MESSAGE = "OpenStreetMap ne répond pas. Vérifie ta connexion puis réessaie."
+        const val GENERIC_MESSAGE = "Le revêtement OpenStreetMap n'a pas pu être chargé. Réessaie plus tard."
         val DEFAULT_ENDPOINTS = listOf(
             "https://overpass-api.de/api/interpreter",
             "https://overpass.kumi.systems/api/interpreter",
         )
 
+        /**
+         * Classe les anciennes erreurs Overpass dont le message identifie clairement une cause attendue.
+         * Null signifie « erreur de programmation ou cause inconnue » : elle doit rester visible.
+         */
+        private fun classifyExpected(error: OsmSurfacesException): OsmSurfacesException? {
+            if (error.kind != OsmSurfacesException.Kind.OTHER) return error
+            val detail = error.message.orEmpty()
+            val lower = detail.lowercase(Locale.FRANCE)
+            val status = Regex("\\bHTTP\\s+(\\d{3})\\b", RegexOption.IGNORE_CASE)
+                .find(detail)?.groupValues?.get(1)?.toIntOrNull() ?: error.statusCode
+            val kind = when {
+                status == 429 || status == 503 || hasSaturationWording(lower) ->
+                    OsmSurfacesException.Kind.RATE_LIMIT
+                status != null -> OsmSurfacesException.Kind.HTTP
+                isNetworkWordings(lower) || error.cause is IOException ->
+                    OsmSurfacesException.Kind.NETWORK
+                else -> return null
+            }
+            return OsmSurfacesException(error.message ?: "Erreur Overpass.", error.cause,
+                statusCode = status, kind = kind, debugDetail = error.debugDetail ?: detail)
+        }
+
+        private fun isNetworkWordings(lower: String): Boolean =
+            "timeout" in lower || "timed out" in lower || "network" in lower || "réseau" in lower ||
+                "connection" in lower || "connexion" in lower || "unknownhost" in lower || "dns" in lower
+
+        /** Vrai pour les réponses qui demandent d'arrêter tout de suite, pas de tenter un autre serveur. */
+        fun isSaturation(error: Throwable): Boolean {
+            if (error is IOException) return hasSaturationWording(error.message.orEmpty())
+            if (error !is OsmSurfacesException) return false
+            if (error.kind == OsmSurfacesException.Kind.RATE_LIMIT) return true
+            if (error.statusCode == 429 || error.statusCode == 503) return true
+            val detail = listOfNotNull(error.message, error.debugDetail,
+                error.cause?.message).joinToString(" ").lowercase(Locale.FRANCE)
+            return hasSaturationWording(detail)
+        }
+
+        private fun hasSaturationWording(detail: String): Boolean {
+            val normalized = detail.lowercase(Locale.FRANCE)
+            return "rate limit" in normalized || "capacity" in normalized || "queue is full" in normalized
+        }
+
+        /**
+         * Message court destiné à l'UI pour les erreurs réseau/HTTP/réponse attendues. Les erreurs
+         * `OTHER` non identifiées et les exceptions non Overpass/IOException sont relancées : un défaut
+         * de programmation ne doit pas être masqué par un message réseau générique.
+         */
+        fun userMessage(error: Throwable): String {
+            if (error is IOException) {
+                return if (isSaturation(error)) SATURATED_MESSAGE else NETWORK_MESSAGE
+            }
+            if (error !is OsmSurfacesException) throw error
+            val expected = classifyExpected(error) ?: throw error
+            return when {
+                isSaturation(expected) -> SATURATED_MESSAGE
+                expected.kind == OsmSurfacesException.Kind.TOO_LONG ||
+                    expected.kind == OsmSurfacesException.Kind.INPUT ||
+                    expected.kind == OsmSurfacesException.Kind.LOCAL -> expected.message ?: GENERIC_MESSAGE
+                isNetwork(expected) -> NETWORK_MESSAGE
+                else -> GENERIC_MESSAGE
+            }
+        }
+
+        private fun isNetwork(error: OsmSurfacesException): Boolean {
+            if (error.kind == OsmSurfacesException.Kind.NETWORK) return true
+            var cause: Throwable? = error
+            while (cause != null) {
+                if (cause is SocketTimeoutException || cause is UnknownHostException || cause is IOException) return true
+                cause = cause.cause
+            }
+            val detail = listOfNotNull(error.message, error.debugDetail).joinToString(" ").lowercase(Locale.FRANCE)
+            return isNetworkWordings(detail)
+        }
+
         /** Parsing JSON pur et borné ; les ways incomplets sont ignorés, pas une JSON invalide. */
         fun parseWays(json: String): List<OsmWay> {
             if (json.length > MAX_RESPONSE_BYTES || json.toByteArray(Charsets.UTF_8).size > MAX_RESPONSE_BYTES) {
-                throw OsmSurfacesException("Réponse Overpass trop volumineuse (maximum $MAX_RESPONSE_BYTES octets).")
+                throw responseError("Réponse Overpass trop volumineuse (maximum $MAX_RESPONSE_BYTES octets).")
             }
             val root = try {
                 JsonParser(json).parse()
             } catch (e: OsmSurfacesException) {
-                throw e
+                val kind = if (hasSaturationWording(json)) {
+                    OsmSurfacesException.Kind.RATE_LIMIT
+                } else {
+                    OsmSurfacesException.Kind.RESPONSE
+                }
+                throw OsmSurfacesException("Réponse Overpass invalide.", e,
+                    kind = kind, debugDetail = json.take(MAX_ERROR_PREVIEW_CHARS))
             } catch (e: Exception) {
-                throw OsmSurfacesException("Réponse JSON Overpass invalide : ${e.message}", e)
+                throw responseError("Réponse JSON Overpass invalide.", e, e.message)
             }
-            val obj = root as? Map<*, *> ?: throw OsmSurfacesException("Réponse JSON Overpass inattendue : objet racine absent.")
+            val obj = root as? Map<*, *> ?: throw responseError("Réponse JSON Overpass inattendue : objet racine absent.")
             val remark = obj["remark"] as? String
-            if (!remark.isNullOrBlank()) throw OsmSurfacesException("Overpass a renvoyé une erreur : ${remark.take(300)}")
-            val elements = obj["elements"] as? List<*> ?: throw OsmSurfacesException(
+            if (!remark.isNullOrBlank()) {
+                val detail = remark.take(300)
+                val kind = if (hasSaturationWording(detail)) {
+                    OsmSurfacesException.Kind.RATE_LIMIT
+                } else {
+                    OsmSurfacesException.Kind.RESPONSE
+                }
+                throw OsmSurfacesException("Overpass a renvoyé une erreur.", kind = kind, debugDetail = detail)
+            }
+            val elements = obj["elements"] as? List<*> ?: throw responseError(
                 "Réponse JSON Overpass inattendue : tableau elements absent.")
             val ways = LinkedHashMap<Long, OsmWay>()
             for (item in elements) {
@@ -483,6 +624,9 @@ class OsmSurfaces(
             return ways.values.toList()
         }
 
+        private fun responseError(message: String, cause: Throwable? = null, detail: String? = null) =
+            OsmSurfacesException(message, cause, kind = OsmSurfacesException.Kind.RESPONSE, debugDetail = detail)
+
         private fun longValue(value: Any?): Long? = when (value) {
             is Number -> value.toLong()
             is String -> value.toLongOrNull()
@@ -498,9 +642,12 @@ class OsmSurfaces(
 }
 
 /** POST Overpass borné, avec User-Agent Spoor et au plus un essai par endpoint. */
-class HttpOverpassTransport : OverpassTransport {
+class HttpOverpassTransport(
+    private val openConnection: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection },
+) : OverpassTransport {
     override fun post(endpoint: String, query: String): String {
-        val connection = URL(endpoint).openConnection() as HttpURLConnection
+        val connection = openConnection(endpoint)
+        var code: Int? = null
         try {
             connection.requestMethod = "POST"
             connection.doOutput = true
@@ -512,17 +659,40 @@ class HttpOverpassTransport : OverpassTransport {
             val body = ("data=" + URLEncoder.encode(query, Charsets.UTF_8.name())).toByteArray(Charsets.UTF_8)
             connection.setFixedLengthStreamingMode(body.size)
             connection.outputStream.use { it.write(body) }
-            val code = connection.responseCode
+            code = connection.responseCode
             if (code !in 200..299) {
-                val detail = connection.errorStream?.let { readAtMost(it, 4096) }.orEmpty()
-                throw OsmSurfacesException("HTTP $code ${detail.take(300)}".trim())
+                // Le statut est déjà connu : une panne de lecture du debug ne doit jamais le faire perdre.
+                val detail = try {
+                    connection.errorStream?.let { readAtMost(it, MAX_ERROR_DETAIL_BYTES) }.orEmpty()
+                } catch (_: IOException) {
+                    ""
+                }
+                val kind = if (code == 429 || code == 503 || OsmSurfaces.isSaturation(
+                        OsmSurfacesException("HTTP $code", debugDetail = detail))) {
+                    OsmSurfacesException.Kind.RATE_LIMIT
+                } else {
+                    OsmSurfacesException.Kind.HTTP
+                }
+                throw OsmSurfacesException("Overpass a répondu HTTP $code.", statusCode = code,
+                    kind = kind, debugDetail = detail.take(MAX_ERROR_DETAIL_CHARS))
             }
-            val stream = connection.inputStream ?: throw OsmSurfacesException("Réponse HTTP $code sans contenu.")
+            val stream = connection.inputStream ?: throw OsmSurfacesException(
+                "Réponse HTTP $code sans contenu.", statusCode = code,
+                kind = OsmSurfacesException.Kind.RESPONSE)
             return readBounded(stream, OsmSurfaces.MAX_RESPONSE_BYTES)
         } catch (e: OsmSurfacesException) {
             throw e
-        } catch (e: Exception) {
-            throw OsmSurfacesException("Erreur réseau Overpass : ${e.message ?: e.javaClass.simpleName}", e)
+        } catch (e: IOException) {
+            // Si le statut a été lu, le conserver même si une autre lecture réseau échoue ensuite.
+            val status = code
+            if (status == 429 || status == 503) {
+                throw OsmSurfacesException("Overpass a répondu HTTP $status.", e,
+                    statusCode = status, kind = OsmSurfacesException.Kind.RATE_LIMIT,
+                    debugDetail = e.message)
+            }
+            throw OsmSurfacesException("Erreur réseau Overpass.",
+                e, statusCode = status, kind = OsmSurfacesException.Kind.NETWORK,
+                debugDetail = e.javaClass.simpleName + ": " + (e.message ?: ""))
         } finally {
             connection.disconnect()
         }
@@ -536,7 +706,9 @@ class HttpOverpassTransport : OverpassTransport {
             val count = stream.read(buffer)
             if (count < 0) break
             total += count
-            if (total > maxBytes) throw OsmSurfacesException("Réponse Overpass trop volumineuse (maximum $maxBytes octets).")
+            if (total > maxBytes) throw OsmSurfacesException(
+                "Réponse Overpass trop volumineuse (maximum $maxBytes octets).",
+                kind = OsmSurfacesException.Kind.RESPONSE)
             out.write(buffer, 0, count)
         }
         return out.toString(Charsets.UTF_8.name())
@@ -558,7 +730,9 @@ class HttpOverpassTransport : OverpassTransport {
     companion object {
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 75_000
-        private const val USER_AGENT = "Spoor/0.1 (Android; OpenStreetMap surfaces)"
+        private const val MAX_ERROR_DETAIL_BYTES = 4096
+        private const val MAX_ERROR_DETAIL_CHARS = 1000
+        private const val USER_AGENT = "Spoor/0.1 (Android; https://github.com/madef/Spoor; OpenStreetMap surfaces)"
     }
 }
 
